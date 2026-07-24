@@ -149,3 +149,30 @@ export interface LegalParameters {
   created_at: string;
   updated_at: string;
 }
+
+export type PayrollCorrectionPaymentMode = "auto" | "flat_rate" | "sin_extras";
+
+/**
+ * Corrección manual de nómina para un trabajador en una fecha puntual —
+ * acuerdos especiales que no siguen las 8 categorías/factores estándar
+ * (ver lib/payroll.ts, buildPayrollReport options.corrections).
+ */
+export interface PayrollCorrection {
+  id: string;
+  worker_id: string;
+  /** Fecha (yyyy-mm-dd) a la que aplica la corrección. */
+  correction_date: string;
+  /** Reemplaza las horas trabajadas calculadas desde el QR para ese día. */
+  hours_override: number | null;
+  payment_mode: PayrollCorrectionPaymentMode;
+  /** Valor fijo por hora (pesos) cuando payment_mode = "flat_rate". */
+  flat_rate_per_hour: number | null;
+  /** null = automático; true/false fuerza festivo/no-festivo para este día. */
+  festivo_override: boolean | null;
+  /** Descuento fijo en pesos, independiente de payment_mode. */
+  discount_amount: number;
+  note: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}

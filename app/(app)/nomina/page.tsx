@@ -4,6 +4,7 @@ import { getCurrentProfile } from "@/lib/supabase/profile";
 import type {
   AttendanceRecordWithRelations,
   LegalParameters,
+  PayrollCorrection,
   Project,
   Worker,
 } from "@/lib/types";
@@ -45,33 +46,44 @@ export default async function ControlPage({
   const includePrimas = params.includePrimas === "1";
   const { startISO, endISO } = dateRangeBoundsISO(from, to);
 
-  const [{ data: parameters }, { data: workers }, { data: activeWorkers }, { data: projects }, { data: records }] =
-    await Promise.all([
-      supabase
-        .from("legal_parameters")
-        .select(LEGAL_PARAMETERS_COLUMNS)
-        .order("year", { ascending: false }),
-      supabase
-        .from("workers")
-        .select(
-          "id, full_name, document_id, qr_token, active, created_at, monthly_salary, arl_risk_level"
-        )
-        .order("full_name"),
-      supabase
-        .from("workers")
-        .select("id, full_name, document_id")
-        .eq("active", true)
-        .order("full_name"),
-      supabase.from("projects").select("id, name, active, created_at").order("name"),
-      supabase
-        .from("attendance_records")
-        .select(
-          "id, worker_id, project_id, supervisor_id, type, recorded_at, gps_lat, gps_lng, gps_accuracy, observations, worker:workers(id, full_name, document_id), project:projects(id, name), supervisor:profiles(id, full_name)"
-        )
-        .gte("recorded_at", startISO)
-        .lte("recorded_at", endISO)
-        .order("recorded_at", { ascending: true }),
-    ]);
+  const [
+    { data: parameters },
+    { data: workers },
+    { data: activeWorkers },
+    { data: projects },
+    { data: records },
+    { data: corrections },
+  ] = await Promise.all([
+    supabase
+      .from("legal_parameters")
+      .select(LEGAL_PARAMETERS_COLUMNS)
+      .order("year", { ascending: false }),
+    supabase
+      .from("workers")
+      .select(
+        "id, full_name, document_id, qr_token, active, created_at, monthly_salary, arl_risk_level"
+      )
+      .order("full_name"),
+    supabase
+      .from("workers")
+      .select("id, full_name, document_id")
+      .eq("active", true)
+      .order("full_name"),
+    supabase.from("projects").select("id, name, active, created_at").order("name"),
+    supabase
+      .from("attendance_records")
+      .select(
+        "id, worker_id, project_id, supervisor_id, type, recorded_at, gps_lat, gps_lng, gps_accuracy, observations, worker:workers(id, full_name, document_id), project:projects(id, name), supervisor:profiles(id, full_name)"
+      )
+      .gte("recorded_at", startISO)
+      .lte("recorded_at", endISO)
+      .order("recorded_at", { ascending: true }),
+    supabase
+      .from("payroll_corrections")
+      .select("*")
+      .gte("correction_date", from)
+      .lte("correction_date", to),
+  ]);
 
   const parameterRows = (parameters as LegalParameters[]) ?? [];
   const parametersByYear: Record<number, LegalParameters> = {};
@@ -86,6 +98,7 @@ export default async function ControlPage({
   const activeParams = parametersByYear[payrollYear];
 
   const allRecords = (records as unknown as AttendanceRecordWithRelations[]) ?? [];
+  const correctionRows = (corrections as PayrollCorrection[]) ?? [];
   const workerRows = (workers as Worker[]) ?? [];
   const activeWorkerRows =
     (activeWorkers as Pick<Worker, "id" | "full_name" | "document_id">[]) ?? [];
@@ -97,7 +110,10 @@ export default async function ControlPage({
       : allRecords.filter((r) => r.project_id === selectedProjectId);
 
   const allPayrollRows = activeParams
-    ? buildPayrollReport(filteredRecords, workerRows, activeParams, { includePrimas })
+    ? buildPayrollReport(filteredRecords, workerRows, activeParams, {
+        includePrimas,
+        corrections: correctionRows,
+      })
     : [];
 
   const payrollRowsFiltered = selectedWorkerId
@@ -124,6 +140,7 @@ export default async function ControlPage({
       if (projectRecords.length === 0) continue;
       const rows = buildPayrollReport(projectRecords, workerRows, activeParams, {
         includePrimas,
+        corrections: correctionRows,
       });
       if (rows.length === 0) continue;
       payrollByProject.push({

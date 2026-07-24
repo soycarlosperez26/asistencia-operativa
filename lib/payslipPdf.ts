@@ -73,12 +73,14 @@ export async function generatePayslipPdf(
     { label: "Subsidio alimentación", devengado: row.lunchSubsidy },
     { label: "Incapacidades", devengado: row.incapacidad },
     { label: "Otros", devengado: 0 },
+    { label: "Ajustes manuales", devengado: row.manualAdjustmentsTotal },
     ...(row.includePrimas
       ? [{ label: "Primas de servicios", devengado: row.primas }]
       : []),
     { label: "Descuento salud", descontado: row.healthDeduction },
     { label: "Descuento pensión", descontado: row.pensionDeduction },
     { label: "Descuento FSP", descontado: row.fspDeduction },
+    { label: "Descuento manual", descontado: row.manualDiscountsTotal },
     { label: "Descuento almuerzos", devengado: "-", descontado: 0 },
     { label: "Descuento préstamos", devengado: "-", descontado: 0 },
   ];

@@ -1,4 +1,10 @@
-import type { AttendanceRecordWithRelations, LegalParameters, Project, Worker } from "@/lib/types";
+import type {
+  AttendanceRecordWithRelations,
+  LegalParameters,
+  PayrollCorrection,
+  Project,
+  Worker,
+} from "@/lib/types";
 import { buildWorkedHoursReport, nightMinutesBetween, STANDARD_WORKDAY_HOURS } from "@/lib/reports";
 import { isFestivo } from "@/lib/colombianHolidays";
 import { arlPercentForLevel, legalParametersToShiftSchedule } from "@/lib/legalParameters";
@@ -45,7 +51,12 @@ function emptyBuckets(): HourBuckets {
 }
 
 /** Clasifica una sesión (entrada→salida) en las 7 categorías auto-calculables. */
-function classifySession(entradaAt: string, salidaAt: string, buckets: HourBuckets) {
+function classifySession(
+  entradaAt: string,
+  salidaAt: string,
+  buckets: HourBuckets,
+  festivoOverride?: boolean
+) {
   const entrada = new Date(entradaAt);
   const salida = new Date(salidaAt);
   if (salida <= entrada) return;
@@ -65,7 +76,7 @@ function classifySession(entradaAt: string, salidaAt: string, buckets: HourBucke
     extraMinutesTotal > 0 ? nightMinutesBetween(ordinaryEnd, salida) / 60 : 0;
   const extraDayHours = extraMinutesTotal / 60 - extraNightHours;
 
-  const festivo = isFestivo(entrada);
+  const festivo = festivoOverride ?? isFestivo(entrada);
 
   if (festivo) {
     buckets.hfd += ordinaryDayHours;
@@ -135,6 +146,12 @@ export interface WorkerPayrollRow {
   fspDeduction: number;
   netPay: number;
   employerCost: EmployerCost;
+  /** Suma de días con `payment_mode = "flat_rate"` (acuerdo especial pagado aparte de las 7 categorías). */
+  manualAdjustmentsTotal: number;
+  /** Suma de `discount_amount` de todas las correcciones del período para este trabajador. */
+  manualDiscountsTotal: number;
+  /** Correcciones manuales aplicadas en el período, para trazabilidad en UI/PDF/Excel. */
+  correctionsApplied: { date: string; note: string | null }[];
 }
 
 function buildCategories(buckets: HourBuckets, salary: number, params: LegalParameters): PayrollCategory[] {
@@ -218,7 +235,7 @@ export function buildPayrollReport(
     "id" | "full_name" | "document_id" | "monthly_salary" | "arl_risk_level"
   >[],
   legalParams: LegalParameters,
-  options?: { includePrimas?: boolean }
+  options?: { includePrimas?: boolean; corrections?: PayrollCorrection[] }
 ): WorkerPayrollRow[] {
   const includePrimas = options?.includePrimas ?? false;
   const shiftSchedule = legalParametersToShiftSchedule(legalParams);
@@ -226,9 +243,17 @@ export function buildPayrollReport(
     getShiftSchedule: () => shiftSchedule,
   });
 
+  const correctionsByWorkerDate = new Map<string, PayrollCorrection>();
+  for (const correction of options?.corrections ?? []) {
+    correctionsByWorkerDate.set(`${correction.worker_id}|${correction.correction_date}`, correction);
+  }
+
   const daysByWorker = new Map<string, Set<string>>();
   const bucketsByWorker = new Map<string, HourBuckets>();
   const projectsByWorker = new Map<string, Set<string>>();
+  const manualAdjustmentsByWorker = new Map<string, number>();
+  const manualDiscountsByWorker = new Map<string, number>();
+  const correctionsAppliedByWorker = new Map<string, { date: string; note: string | null }[]>();
 
   for (const session of sessions) {
     const days = daysByWorker.get(session.workerId) ?? new Set<string>();
@@ -240,9 +265,52 @@ export function buildPayrollReport(
     projectsByWorker.set(session.workerId, projects);
 
     if (!session.hasCheckout || !session.salidaAt) continue;
-    const buckets = bucketsByWorker.get(session.workerId) ?? emptyBuckets();
-    classifySession(session.entradaAt, session.salidaAt, buckets);
-    bucketsByWorker.set(session.workerId, buckets);
+
+    const correction = correctionsByWorkerDate.get(`${session.workerId}|${session.date}`);
+
+    const entradaAt = session.entradaAt;
+    let salidaAt = session.salidaAt;
+
+    // `hours_override` manda primero: redefine cuántas horas se pagan ese
+    // día, tanto si el modo de pago sigue siendo "auto" (solo corrige un
+    // error de marcación) como si además hay un payment_mode especial.
+    if (correction?.hours_override != null) {
+      salidaAt = new Date(
+        new Date(entradaAt).getTime() + correction.hours_override * 3_600_000
+      ).toISOString();
+    }
+
+    if (correction?.payment_mode === "flat_rate") {
+      const hours =
+        correction.hours_override ??
+        (new Date(salidaAt).getTime() - new Date(entradaAt).getTime()) / 3_600_000;
+      const previous = manualAdjustmentsByWorker.get(session.workerId) ?? 0;
+      manualAdjustmentsByWorker.set(
+        session.workerId,
+        previous + hours * (correction.flat_rate_per_hour ?? 0)
+      );
+    } else {
+      if (correction?.payment_mode === "sin_extras") {
+        const cappedMs = new Date(entradaAt).getTime() + STANDARD_WORKDAY_HOURS * 3_600_000;
+        if (new Date(salidaAt).getTime() > cappedMs) {
+          salidaAt = new Date(cappedMs).toISOString();
+        }
+      }
+      const buckets = bucketsByWorker.get(session.workerId) ?? emptyBuckets();
+      classifySession(entradaAt, salidaAt, buckets, correction?.festivo_override ?? undefined);
+      bucketsByWorker.set(session.workerId, buckets);
+    }
+
+    if (correction && correction.discount_amount) {
+      const previous = manualDiscountsByWorker.get(session.workerId) ?? 0;
+      manualDiscountsByWorker.set(session.workerId, previous + correction.discount_amount);
+    }
+
+    if (correction) {
+      const list = correctionsAppliedByWorker.get(session.workerId) ?? [];
+      list.push({ date: session.date, note: correction.note });
+      correctionsAppliedByWorker.set(session.workerId, list);
+    }
   }
 
   const rows: WorkerPayrollRow[] = [];
@@ -268,14 +336,25 @@ export function buildPayrollReport(
     const lunchSubsidy = round2(legalParams.lunch_subsidy_per_day * daysWorked);
     const primas = includePrimas ? round2(basico * legalParams.primas_percent) : 0;
     const incapacidad = round2(basico * legalParams.incapacidad_percent);
+    const manualAdjustmentsTotal = round2(manualAdjustmentsByWorker.get(worker.id) ?? 0);
+    const manualDiscountsTotal = round2(manualDiscountsByWorker.get(worker.id) ?? 0);
+    const correctionsApplied = correctionsAppliedByWorker.get(worker.id) ?? [];
 
     const totalEarned = round2(
-      basico + extrasTotal + transportAllowance + lunchSubsidy + primas + incapacidad
+      basico +
+        extrasTotal +
+        transportAllowance +
+        lunchSubsidy +
+        primas +
+        incapacidad +
+        manualAdjustmentsTotal
     );
     const healthDeduction = round2(basico * legalParams.health_employee_percent);
     const pensionDeduction = round2(basico * legalParams.pension_employee_percent);
     const fspDeduction = round2(basico * legalParams.fsp_employee_percent);
-    const netPay = round2(totalEarned - healthDeduction - pensionDeduction - fspDeduction);
+    const netPay = round2(
+      totalEarned - healthDeduction - pensionDeduction - fspDeduction - manualDiscountsTotal
+    );
 
     const arlPercent = arlPercentForLevel(legalParams, worker.arl_risk_level);
     const employerCost: EmployerCost = {
@@ -327,6 +406,9 @@ export function buildPayrollReport(
       fspDeduction,
       netPay,
       employerCost,
+      manualAdjustmentsTotal,
+      manualDiscountsTotal,
+      correctionsApplied,
     });
   }
 
@@ -340,6 +422,8 @@ export interface PayrollSummary {
   totalNomina: number;
   totalEmployerCost: number;
   workersMissingSalary: number;
+  totalManualAdjustments: number;
+  totalManualDiscounts: number;
 }
 
 export function summarizePayroll(rows: WorkerPayrollRow[]): PayrollSummary {
@@ -350,6 +434,8 @@ export function summarizePayroll(rows: WorkerPayrollRow[]): PayrollSummary {
     totalNomina: round2(rows.reduce((sum, r) => sum + r.netPay, 0)),
     totalEmployerCost: round2(rows.reduce((sum, r) => sum + r.employerCost.total, 0)),
     workersMissingSalary: rows.filter((r) => r.missingSalary).length,
+    totalManualAdjustments: round2(rows.reduce((sum, r) => sum + r.manualAdjustmentsTotal, 0)),
+    totalManualDiscounts: round2(rows.reduce((sum, r) => sum + r.manualDiscountsTotal, 0)),
   };
 }
 

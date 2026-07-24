@@ -70,6 +70,14 @@ function ContributionsBreakdown({ row }: { row: WorkerPayrollRow }) {
           <Money value={row.fspDeduction} />
         </li>
         <li className="flex justify-between">
+          <span>Ajustes manuales (devengado)</span>
+          <Money value={row.manualAdjustmentsTotal} />
+        </li>
+        <li className="flex justify-between text-red-600">
+          <span>Descuentos manuales</span>
+          <Money value={row.manualDiscountsTotal} />
+        </li>
+        <li className="flex justify-between">
           <span>Salud empleador</span>
           <Money value={cost.healthEmployer} />
         </li>
@@ -110,6 +118,21 @@ function ContributionsBreakdown({ row }: { row: WorkerPayrollRow }) {
         <span>Costo empleador total (no afecta el neto)</span>
         <Money value={cost.total} />
       </p>
+      {row.correctionsApplied.length > 0 && (
+        <div className="mt-3 border-t border-neutral-200 pt-3">
+          <p className="mb-1 text-xs font-semibold uppercase text-neutral-500">
+            Correcciones manuales aplicadas
+          </p>
+          <ul className="space-y-0.5 text-xs text-neutral-600">
+            {row.correctionsApplied.map((c) => (
+              <li key={c.date}>
+                {c.date}
+                {c.note ? ` — ${c.note}` : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
@@ -299,6 +322,22 @@ export function PayrollTable({
                   <Money value={row.pensionDeduction} />
                 </dd>
               </div>
+              {row.manualAdjustmentsTotal !== 0 && (
+                <div>
+                  <dt className="text-neutral-400">Ajustes manuales</dt>
+                  <dd className="text-neutral-900">
+                    <Money value={row.manualAdjustmentsTotal} />
+                  </dd>
+                </div>
+              )}
+              {row.manualDiscountsTotal !== 0 && (
+                <div>
+                  <dt className="text-neutral-400">Descuentos manuales</dt>
+                  <dd className="text-red-600">
+                    <Money value={row.manualDiscountsTotal} />
+                  </dd>
+                </div>
+              )}
             </dl>
 
             <div className="mt-3 flex items-center gap-2">
@@ -335,6 +374,8 @@ export function PayrollTable({
               <th className="px-3 py-2">Transporte</th>
               <th className="px-3 py-2">Salud</th>
               <th className="px-3 py-2">Pensión</th>
+              <th className="px-3 py-2">Ajustes</th>
+              <th className="px-3 py-2">Desc. manual</th>
               <th className="px-3 py-2">Neto a pagar</th>
               <th className="rounded-r-lg px-3 py-2"></th>
             </tr>
@@ -372,6 +413,12 @@ export function PayrollTable({
                   <td className="px-3 py-2 text-neutral-600">
                     <Money value={row.pensionDeduction} />
                   </td>
+                  <td className="px-3 py-2 text-neutral-600">
+                    <Money value={row.manualAdjustmentsTotal} />
+                  </td>
+                  <td className="px-3 py-2 text-red-600">
+                    <Money value={row.manualDiscountsTotal} />
+                  </td>
                   <td className="px-3 py-2 font-semibold text-brand-dark">
                     <Money value={row.netPay} />
                   </td>
@@ -391,7 +438,7 @@ export function PayrollTable({
                 </tr>
                 {expanded === row.workerId && (
                   <tr>
-                    <td colSpan={10} className="bg-neutral-50 px-3 py-3">
+                    <td colSpan={12} className="bg-neutral-50 px-3 py-3">
                       <CategoryList row={row} />
                     </td>
                   </tr>

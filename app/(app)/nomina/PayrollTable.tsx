@@ -20,7 +20,13 @@ function Money({ value, className = "" }: { value: number; className?: string })
   return <span className={className}>{currency(value)}</span>;
 }
 
-function CategoryList({ row }: { row: WorkerPayrollRow }) {
+function CategoryList({
+  row,
+  incapacidadFileUrls,
+}: {
+  row: WorkerPayrollRow;
+  incapacidadFileUrls: Record<string, string>;
+}) {
   return (
     <>
       <p className="mb-2 text-xs font-semibold uppercase text-neutral-500">
@@ -44,12 +50,18 @@ function CategoryList({ row }: { row: WorkerPayrollRow }) {
           </li>
         ))}
       </ul>
-      <ContributionsBreakdown row={row} />
+      <ContributionsBreakdown row={row} incapacidadFileUrls={incapacidadFileUrls} />
     </>
   );
 }
 
-function ContributionsBreakdown({ row }: { row: WorkerPayrollRow }) {
+function ContributionsBreakdown({
+  row,
+  incapacidadFileUrls,
+}: {
+  row: WorkerPayrollRow;
+  incapacidadFileUrls: Record<string, string>;
+}) {
   const cost = row.employerCost;
   return (
     <div className="mt-3 border-t border-neutral-200 pt-3">
@@ -62,7 +74,9 @@ function ContributionsBreakdown({ row }: { row: WorkerPayrollRow }) {
           <Money value={row.primas} />
         </li>
         <li className="flex justify-between">
-          <span>Incapacidad (devengado)</span>
+          <span>
+            Incapacidad ({row.incapacidadDays} {row.incapacidadDays === 1 ? "día" : "días"})
+          </span>
           <Money value={row.incapacidad} />
         </li>
         <li className="flex justify-between text-red-600">
@@ -128,6 +142,33 @@ function ContributionsBreakdown({ row }: { row: WorkerPayrollRow }) {
               <li key={c.date}>
                 {c.date}
                 {c.note ? ` — ${c.note}` : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {row.incapacidadRecords.length > 0 && (
+        <div className="mt-3 border-t border-neutral-200 pt-3">
+          <p className="mb-1 text-xs font-semibold uppercase text-neutral-500">
+            Incapacidades reportadas
+          </p>
+          <ul className="space-y-0.5 text-xs text-neutral-600">
+            {row.incapacidadRecords.map((rec) => (
+              <li key={rec.id} className="flex items-center justify-between gap-2">
+                <span>
+                  {rec.startDate} a {rec.endDate}
+                  {rec.note ? ` — ${rec.note}` : ""}
+                </span>
+                {incapacidadFileUrls[rec.id] && (
+                  <a
+                    href={incapacidadFileUrls[rec.id]}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="shrink-0 font-medium text-brand-dark hover:underline"
+                  >
+                    Ver evidencia
+                  </a>
+                )}
               </li>
             ))}
           </ul>
@@ -247,10 +288,12 @@ export function PayrollTable({
   rows,
   from,
   to,
+  incapacidadFileUrls,
 }: {
   rows: WorkerPayrollRow[];
   from: string;
   to: string;
+  incapacidadFileUrls: Record<string, string>;
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
 
@@ -354,7 +397,7 @@ export function PayrollTable({
 
             {expanded === row.workerId && (
               <div className="mt-3 rounded-lg bg-neutral-50 p-3">
-                <CategoryList row={row} />
+                <CategoryList row={row} incapacidadFileUrls={incapacidadFileUrls} />
               </div>
             )}
           </li>
@@ -439,7 +482,7 @@ export function PayrollTable({
                 {expanded === row.workerId && (
                   <tr>
                     <td colSpan={12} className="bg-neutral-50 px-3 py-3">
-                      <CategoryList row={row} />
+                      <CategoryList row={row} incapacidadFileUrls={incapacidadFileUrls} />
                     </td>
                   </tr>
                 )}

@@ -6,7 +6,9 @@ import type {
   LegalParameters,
   PayrollCorrection,
   Project,
+  ShiftCategorySchedule,
   Worker,
+  WorkerIncapacidad,
 } from "@/lib/types";
 import { dateRangeBoundsISO } from "@/lib/reports";
 import { buildPayrollReport, summarizePayroll, type PayrollByProject } from "@/lib/payroll";
@@ -23,6 +25,8 @@ interface ControlSearchParams {
 }
 
 const PAGE_SIZE = 15;
+const INCAPACIDAD_STORAGE_BUCKET = "incapacidades";
+const INCAPACIDAD_SIGNED_URL_TTL_SECONDS = 3600;
 
 const LEGAL_PARAMETERS_COLUMNS =
   "id, year, minimum_wage, transport_allowance, overtime_day_factor, overtime_night_factor, night_surcharge_factor, holiday_day_factor, holiday_night_surcharge_factor, holiday_night_factor, holiday_overtime_day_factor, holiday_overtime_night_factor, lunch_subsidy_per_day, lunch_break_start, lunch_break_end, shift_start, shift_end, grace_minutes, weekly_legal_hours, health_employer_percent, health_employee_percent, pension_employer_percent, pension_employee_percent, fsp_employee_percent, caja_compensacion_percent, icbf_percent, sena_percent, cesantias_percent, cesantias_interes_percent, vacaciones_percent, primas_percent, arl_level_1_percent, arl_level_2_percent, arl_level_3_percent, arl_level_4_percent, arl_level_5_percent, incapacidad_percent, created_at, updated_at";
@@ -46,6 +50,10 @@ export default async function ControlPage({
   const includePrimas = params.includePrimas === "1";
   const { startISO, endISO } = dateRangeBoundsISO(from, to);
 
+  // `to` ya es "YYYY-MM-DD" — se toma el año directo del string para la
+  // query de shift_schedules, igual que payrollYear más abajo.
+  const scheduleYear = Number(to.slice(0, 4));
+
   const [
     { data: parameters },
     { data: workers },
@@ -53,6 +61,8 @@ export default async function ControlPage({
     { data: projects },
     { data: records },
     { data: corrections },
+    { data: shiftScheduleRows },
+    { data: incapacidadRows },
   ] = await Promise.all([
     supabase
       .from("legal_parameters")
@@ -61,7 +71,7 @@ export default async function ControlPage({
     supabase
       .from("workers")
       .select(
-        "id, full_name, document_id, qr_token, active, created_at, monthly_salary, arl_risk_level"
+        "id, full_name, document_id, qr_token, active, created_at, monthly_salary, arl_risk_level, shift_category"
       )
       .order("full_name"),
     supabase
@@ -83,6 +93,12 @@ export default async function ControlPage({
       .select("*")
       .gte("correction_date", from)
       .lte("correction_date", to),
+    supabase.from("shift_schedules").select("*").eq("year", scheduleYear),
+    supabase
+      .from("worker_incapacidades")
+      .select("*")
+      .lte("start_date", to)
+      .gte("end_date", from),
   ]);
 
   const parameterRows = (parameters as LegalParameters[]) ?? [];
@@ -99,7 +115,23 @@ export default async function ControlPage({
 
   const allRecords = (records as unknown as AttendanceRecordWithRelations[]) ?? [];
   const correctionRows = (corrections as PayrollCorrection[]) ?? [];
+  const shiftScheduleRowsTyped = (shiftScheduleRows as ShiftCategorySchedule[]) ?? [];
+  const incapacidadRowsTyped = (incapacidadRows as WorkerIncapacidad[]) ?? [];
   const workerRows = (workers as Worker[]) ?? [];
+
+  const incapacidadFileUrlEntries = await Promise.all(
+    incapacidadRowsTyped
+      .filter((row) => row.file_path)
+      .map(async (row) => {
+        const { data: signed } = await supabase.storage
+          .from(INCAPACIDAD_STORAGE_BUCKET)
+          .createSignedUrl(row.file_path!, INCAPACIDAD_SIGNED_URL_TTL_SECONDS);
+        return [row.id, signed?.signedUrl ?? null] as const;
+      })
+  );
+  const incapacidadFileUrls: Record<string, string> = Object.fromEntries(
+    incapacidadFileUrlEntries.filter((entry): entry is [string, string] => entry[1] !== null)
+  );
   const activeWorkerRows =
     (activeWorkers as Pick<Worker, "id" | "full_name" | "document_id">[]) ?? [];
   const projectRows = (projects as Project[]) ?? [];
@@ -113,6 +145,10 @@ export default async function ControlPage({
     ? buildPayrollReport(filteredRecords, workerRows, activeParams, {
         includePrimas,
         corrections: correctionRows,
+        shiftSchedules: shiftScheduleRowsTyped,
+        incapacidades: incapacidadRowsTyped,
+        from,
+        to,
       })
     : [];
 
@@ -141,6 +177,10 @@ export default async function ControlPage({
       const rows = buildPayrollReport(projectRecords, workerRows, activeParams, {
         includePrimas,
         corrections: correctionRows,
+        shiftSchedules: shiftScheduleRowsTyped,
+        incapacidades: incapacidadRowsTyped,
+        from,
+        to,
       });
       if (rows.length === 0) continue;
       payrollByProject.push({
@@ -168,6 +208,7 @@ export default async function ControlPage({
       payrollPage={payrollPage}
       payrollTotalPages={payrollTotalPages}
       totalPayrollRows={totalPayrollRows}
+      incapacidadFileUrls={incapacidadFileUrls}
     />
   );
 }

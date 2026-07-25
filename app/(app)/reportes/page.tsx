@@ -7,17 +7,11 @@ import {
   dateRangeBoundsISO,
   formatReportDate,
   formatReportTime,
-  STANDARD_WORKDAY_HOURS,
-  type DeadTimeWindow,
-  type ShiftSchedule,
   type WorkedHoursRow,
 } from "@/lib/reports";
-import {
-  DEFAULT_LEGAL_PARAMETER_VALUES,
-  legalParametersToDeadTimeWindows,
-  legalParametersToShiftSchedule,
-} from "@/lib/legalParameters";
-import type { AttendanceRecordWithRelations, Worker } from "@/lib/types";
+import { DEFAULT_LEGAL_PARAMETER_VALUES } from "@/lib/legalParameters";
+import { resolveWorkerDaySchedule, type LegacyScheduleParams } from "@/lib/shiftCategories";
+import type { AttendanceRecordWithRelations, ShiftCategorySchedule, Worker, WorkerShiftCategory } from "@/lib/types";
 import { toBogotaWallClock, todayBogotaISODate } from "@/lib/timezone";
 import { Pagination } from "@/components/Pagination";
 import { ExportExcelButton } from "./ExportExcelButton";
@@ -69,7 +63,7 @@ export default async function ReportesPage({
 
   const { data: workers } = await supabase
     .from("workers")
-    .select("id, full_name, document_id, qr_token, active, created_at")
+    .select("id, full_name, document_id, qr_token, active, created_at, shift_category")
     .order("full_name");
 
   const { startISO, endISO } = dateRangeBoundsISO(from, to);
@@ -89,27 +83,44 @@ export default async function ReportesPage({
 
   const { data: legalParamsRows } = await supabase
     .from("legal_parameters")
-    .select("year, lunch_break_start, lunch_break_end, shift_start, grace_minutes");
+    .select("year, lunch_break_start, lunch_break_end, shift_start, shift_end, grace_minutes");
 
-  const deadTimeWindowsByYear = new Map<number, DeadTimeWindow[]>(
-    (legalParamsRows ?? []).map((row) => [row.year, legalParametersToDeadTimeWindows(row)])
-  );
-  const defaultDeadTimeWindows = legalParametersToDeadTimeWindows(DEFAULT_LEGAL_PARAMETER_VALUES);
+  const { data: shiftScheduleRows } = await supabase.from("shift_schedules").select("*");
 
-  const shiftScheduleByYear = new Map<number, ShiftSchedule>(
-    (legalParamsRows ?? []).map((row) => [row.year, legalParametersToShiftSchedule(row)])
+  const legalParamsByYear = new Map<number, LegacyScheduleParams>(
+    (legalParamsRows ?? []).map((row) => [row.year, row])
   );
-  const defaultShiftSchedule = legalParametersToShiftSchedule(DEFAULT_LEGAL_PARAMETER_VALUES);
+
+  const schedulesByCategoryByYear = new Map<number, Map<WorkerShiftCategory, ShiftCategorySchedule>>();
+  for (const schedule of (shiftScheduleRows as ShiftCategorySchedule[]) ?? []) {
+    const byCategory = schedulesByCategoryByYear.get(schedule.year) ?? new Map();
+    byCategory.set(schedule.category, schedule);
+    schedulesByCategoryByYear.set(schedule.year, byCategory);
+  }
+
+  const categoryByWorker = new Map<string, WorkerShiftCategory | null>(
+    ((workers as Pick<Worker, "id" | "shift_category">[]) ?? []).map((w) => [
+      w.id,
+      w.shift_category ?? null,
+    ])
+  );
+
+  function resolveForDate(date: Date, workerId: string) {
+    const year = toBogotaWallClock(date).getUTCFullYear();
+    return resolveWorkerDaySchedule({
+      date,
+      category: categoryByWorker.get(workerId) ?? null,
+      schedulesByCategory: schedulesByCategoryByYear.get(year) ?? new Map(),
+      legalParams: legalParamsByYear.get(year) ?? DEFAULT_LEGAL_PARAMETER_VALUES,
+    });
+  }
 
   const rows = buildWorkedHoursReport(
     (records as unknown as AttendanceRecordWithRelations[]) ?? [],
     {
-      getDeadTimeWindows: (date) =>
-        deadTimeWindowsByYear.get(toBogotaWallClock(date).getUTCFullYear()) ??
-        defaultDeadTimeWindows,
-      getShiftSchedule: (date) =>
-        shiftScheduleByYear.get(toBogotaWallClock(date).getUTCFullYear()) ??
-        defaultShiftSchedule,
+      getDeadTimeWindows: (date, workerId) => resolveForDate(date, workerId).deadTimeWindows,
+      getShiftSchedule: (date, workerId) => resolveForDate(date, workerId).shiftSchedule,
+      getOrdinaryHours: (date, workerId) => resolveForDate(date, workerId).ordinaryHours,
     }
   );
 
@@ -225,10 +236,12 @@ export default async function ReportesPage({
         </h2>
 
         <p className="mb-4 text-xs text-neutral-400">
-          Horas extras diurnas (HED) calculadas sobre una jornada estándar de{" "}
-          {STANDARD_WORKDAY_HOURS} horas. Las horas trabajadas ya descuentan
-          el horario de almuerzo y redondean la entrada según el tiempo de
-          espera configurados en Parámetros.
+          Horas extras diurnas (HED) calculadas sobre la jornada ordinaria de
+          cada trabajador — por defecto 8 horas, o el horario oficial de su
+          categoría de turno si tiene una asignada (ver Trabajadores y
+          Parámetros). Las horas trabajadas ya descuentan el horario de
+          almuerzo y redondean la entrada según el tiempo de espera
+          configurados en Parámetros.
         </p>
 
         {totalRows === 0 ? (

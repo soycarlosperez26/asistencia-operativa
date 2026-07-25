@@ -3,11 +3,15 @@ import type {
   LegalParameters,
   PayrollCorrection,
   Project,
+  ShiftCategorySchedule,
   Worker,
+  WorkerIncapacidad,
+  WorkerShiftCategory,
 } from "@/lib/types";
-import { buildWorkedHoursReport, nightMinutesBetween, STANDARD_WORKDAY_HOURS } from "@/lib/reports";
-import { isFestivo } from "@/lib/colombianHolidays";
-import { arlPercentForLevel, legalParametersToShiftSchedule } from "@/lib/legalParameters";
+import { buildWorkedHoursReport, nightMinutesBetween } from "@/lib/reports";
+import { isFestivo, paidRestDaysInRange } from "@/lib/colombianHolidays";
+import { arlPercentForLevel } from "@/lib/legalParameters";
+import { resolveWorkerDaySchedule } from "@/lib/shiftCategories";
 
 /**
  * Motor de cálculo de nómina — replica las fórmulas reales de las 4
@@ -18,15 +22,18 @@ import { arlPercentForLevel, legalParametersToShiftSchedule } from "@/lib/legalP
  * Asunciones documentadas (no confirmadas aún por el cliente — ver
  * specs_002.md sección 5 y specs_003.md sección 4, pendientes):
  * - Franja nocturna: 19:00–06:00 (Ley 2101 de 2021, vigente desde jul-2025).
- * - Jornada ordinaria: primeras 8 horas trabajadas por sesión (mismo umbral
- *   que STANDARD_WORKDAY_HOURS en lib/reports.ts); el resto es hora extra.
+ * - Jornada ordinaria: por defecto 8 horas por sesión, o el horario oficial
+ *   de la categoría de turno del trabajador si tiene una asignada (ver
+ *   lib/shiftCategories.ts, vigente desde 2026-07-15); el resto es hora extra.
  * - Festivo = domingo o festivo colombiano (lib/colombianHolidays.ts),
  *   tomando la fecha de la marcación de ENTRADA como referencia del día.
  * - "RN dominical" (columna T de HORAS EXTRAS, factor holiday_night_surcharge_factor)
  *   no se calcula automáticamente todavía: en las 4 plantillas siempre se
  *   ve en 0, es un campo manual raramente usado. Queda como ajuste manual futuro.
- * - Primas, prestaciones sociales, finiquitos e incapacidades NO se calculan
- *   acá (pregunta abierta en logic.spec.md sección 9).
+ * - Primas, prestaciones sociales y finiquitos NO se calculan acá (pregunta
+ *   abierta en logic.spec.md sección 9). Incapacidades sí, a partir de
+ *   `options.incapacidades` (días reales reportados, ver más abajo) — ya no
+ *   es el `incapacidad_percent` global aplicado a todo el período.
  */
 
 const MONTH_HOURS_BASE = 240;
@@ -34,6 +41,25 @@ const TRANSPORT_ALLOWANCE_SALARY_CAP_MULTIPLIER = 2;
 
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
+}
+
+/** Fechas (yyyy-mm-dd) entre `start` y `end` (inclusive), recortadas al rango `[clipFrom, clipTo]` si viene. */
+function datesInRange(start: string, end: string, clipFrom?: string, clipTo?: string): string[] {
+  const from = clipFrom && clipFrom > start ? clipFrom : start;
+  const to = clipTo && clipTo < end ? clipTo : end;
+  if (from > to) return [];
+
+  const [fy, fm, fd] = from.split("-").map(Number);
+  const [ty, tm, td] = to.split("-").map(Number);
+  const cursor = new Date(Date.UTC(fy, fm - 1, fd));
+  const last = new Date(Date.UTC(ty, tm - 1, td));
+
+  const result: string[] = [];
+  while (cursor <= last) {
+    result.push(cursor.toISOString().slice(0, 10));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return result;
 }
 
 interface HourBuckets {
@@ -55,6 +81,7 @@ function classifySession(
   entradaAt: string,
   salidaAt: string,
   buckets: HourBuckets,
+  ordinaryHours: number,
   festivoOverride?: boolean
 ) {
   const entrada = new Date(entradaAt);
@@ -63,7 +90,7 @@ function classifySession(
 
   const ordinaryEndMs = Math.min(
     salida.getTime(),
-    entrada.getTime() + STANDARD_WORKDAY_HOURS * 3_600_000
+    entrada.getTime() + ordinaryHours * 3_600_000
   );
   const ordinaryEnd = new Date(ordinaryEndMs);
 
@@ -137,8 +164,12 @@ export interface WorkerPayrollRow {
   primas: number;
   /** Si `false`, `primas` es 0 porque el admin no activó el checkbox del período — el volante no debe mostrar la fila. */
   includePrimas: boolean;
-  /** Incapacidades del período, como % del básico (se pagan al trabajador). */
+  /** Incapacidades del período — % del básico diario aplicado solo sobre `incapacidadDays` (se paga al trabajador). */
   incapacidad: number;
+  /** Días reales de incapacidad reportados dentro del período (ver worker_incapacidades). */
+  incapacidadDays: number;
+  /** Registros de incapacidad aplicados en el período (fechas recortadas al rango), para trazabilidad en UI/PDF/Excel. */
+  incapacidadRecords: { id: string; startDate: string; endDate: string; note: string | null }[];
   totalEarned: number;
   healthDeduction: number;
   pensionDeduction: number;
@@ -232,20 +263,74 @@ export function buildPayrollReport(
   records: AttendanceRecordWithRelations[],
   workers: Pick<
     Worker,
-    "id" | "full_name" | "document_id" | "monthly_salary" | "arl_risk_level"
+    "id" | "full_name" | "document_id" | "monthly_salary" | "arl_risk_level" | "shift_category"
   >[],
   legalParams: LegalParameters,
-  options?: { includePrimas?: boolean; corrections?: PayrollCorrection[] }
+  options?: {
+    includePrimas?: boolean;
+    corrections?: PayrollCorrection[];
+    /** Horario oficial por categoría de turno del año (ver lib/shiftCategories.ts). */
+    shiftSchedules?: ShiftCategorySchedule[];
+    /** Rango del período consultado (yyyy-mm-dd) — necesario para la Parte A (domingo/festivo-lunes siempre pagados) y para recortar incapacidades. */
+    from?: string;
+    to?: string;
+    /** Incapacidades reales reportadas que se solapan con el período (ver worker_incapacidades). */
+    incapacidades?: WorkerIncapacidad[];
+  }
 ): WorkerPayrollRow[] {
   const includePrimas = options?.includePrimas ?? false;
-  const shiftSchedule = legalParametersToShiftSchedule(legalParams);
+
+  const categoryByWorker = new Map<string, WorkerShiftCategory | null>();
+  for (const worker of workers) {
+    categoryByWorker.set(worker.id, worker.shift_category ?? null);
+  }
+  const schedulesByCategory = new Map<WorkerShiftCategory, ShiftCategorySchedule>();
+  for (const schedule of options?.shiftSchedules ?? []) {
+    schedulesByCategory.set(schedule.category, schedule);
+  }
+  const resolveDaySchedule = (date: Date, workerId: string) =>
+    resolveWorkerDaySchedule({
+      date,
+      category: categoryByWorker.get(workerId) ?? null,
+      schedulesByCategory,
+      legalParams,
+    });
+
   const sessions = buildWorkedHoursReport(records, {
-    getShiftSchedule: () => shiftSchedule,
+    getShiftSchedule: (date, workerId) => resolveDaySchedule(date, workerId).shiftSchedule,
+    getDeadTimeWindows: (date, workerId) => resolveDaySchedule(date, workerId).deadTimeWindows,
+    getOrdinaryHours: (date, workerId) => resolveDaySchedule(date, workerId).ordinaryHours,
   });
 
   const correctionsByWorkerDate = new Map<string, PayrollCorrection>();
   for (const correction of options?.corrections ?? []) {
     correctionsByWorkerDate.set(`${correction.worker_id}|${correction.correction_date}`, correction);
+  }
+
+  // Fechas reales de incapacidad por trabajador, recortadas al período
+  // consultado — reemplazan el cálculo global de incapacidad_percent por uno
+  // basado en días reales (ver más abajo, sección de totales por trabajador).
+  const incapacidadDatesByWorker = new Map<string, Set<string>>();
+  const incapacidadRecordsByWorker = new Map<
+    string,
+    { id: string; startDate: string; endDate: string; note: string | null }[]
+  >();
+  for (const incapacidad of options?.incapacidades ?? []) {
+    const dates = datesInRange(incapacidad.start_date, incapacidad.end_date, options?.from, options?.to);
+    if (dates.length === 0) continue;
+
+    const set = incapacidadDatesByWorker.get(incapacidad.worker_id) ?? new Set<string>();
+    for (const date of dates) set.add(date);
+    incapacidadDatesByWorker.set(incapacidad.worker_id, set);
+
+    const records = incapacidadRecordsByWorker.get(incapacidad.worker_id) ?? [];
+    records.push({
+      id: incapacidad.id,
+      startDate: dates[0],
+      endDate: dates[dates.length - 1],
+      note: incapacidad.note,
+    });
+    incapacidadRecordsByWorker.set(incapacidad.worker_id, records);
   }
 
   const daysByWorker = new Map<string, Set<string>>();
@@ -267,6 +352,7 @@ export function buildPayrollReport(
     if (!session.hasCheckout || !session.salidaAt) continue;
 
     const correction = correctionsByWorkerDate.get(`${session.workerId}|${session.date}`);
+    const ordinaryHours = resolveDaySchedule(new Date(session.entradaAt), session.workerId).ordinaryHours;
 
     const entradaAt = session.entradaAt;
     let salidaAt = session.salidaAt;
@@ -291,13 +377,13 @@ export function buildPayrollReport(
       );
     } else {
       if (correction?.payment_mode === "sin_extras") {
-        const cappedMs = new Date(entradaAt).getTime() + STANDARD_WORKDAY_HOURS * 3_600_000;
+        const cappedMs = new Date(entradaAt).getTime() + ordinaryHours * 3_600_000;
         if (new Date(salidaAt).getTime() > cappedMs) {
           salidaAt = new Date(cappedMs).toISOString();
         }
       }
       const buckets = bucketsByWorker.get(session.workerId) ?? emptyBuckets();
-      classifySession(entradaAt, salidaAt, buckets, correction?.festivo_override ?? undefined);
+      classifySession(entradaAt, salidaAt, buckets, ordinaryHours, correction?.festivo_override ?? undefined);
       bucketsByWorker.set(session.workerId, buckets);
     }
 
@@ -310,6 +396,25 @@ export function buildPayrollReport(
       const list = correctionsAppliedByWorker.get(session.workerId) ?? [];
       list.push({ date: session.date, note: correction.note });
       correctionsAppliedByWorker.set(session.workerId, list);
+    }
+  }
+
+  // Parte A: domingo y lunes festivo siempre cuentan como día pagado, tenga
+  // o no marcación ese día — solo para trabajadores que ya tienen al menos
+  // un día real trabajado en el período (los que no, ya quedan fuera del
+  // reporte más abajo). No genera horas en ninguna categoría, solo suma al
+  // conteo de días para básico/transporte/subsidio de almuerzo. Sin lógica
+  // de adyacencia todavía (eso es el punto 6, pendiente aparte).
+  // Un día dentro de un rango de incapacidad se paga como incapacidad, no
+  // como día de descanso — se excluye acá para no pagarlo doble.
+  if (options?.from && options?.to) {
+    const paidRestDays = paidRestDaysInRange(options.from, options.to);
+    for (const [workerId, days] of daysByWorker) {
+      const incapacidadDates = incapacidadDatesByWorker.get(workerId);
+      for (const day of paidRestDays) {
+        if (incapacidadDates?.has(day)) continue;
+        days.add(day);
+      }
     }
   }
 
@@ -335,7 +440,17 @@ export function buildPayrollReport(
 
     const lunchSubsidy = round2(legalParams.lunch_subsidy_per_day * daysWorked);
     const primas = includePrimas ? round2(basico * legalParams.primas_percent) : 0;
-    const incapacidad = round2(basico * legalParams.incapacidad_percent);
+
+    // Días de incapacidad reales, sin contar los que además tengan asistencia
+    // real ese día (se prioriza la asistencia, se evita pagar doble).
+    const workerDaysWithAttendance = daysByWorker.get(worker.id);
+    const incapacidadDatesForWorker = incapacidadDatesByWorker.get(worker.id);
+    const incapacidadDays = incapacidadDatesForWorker
+      ? [...incapacidadDatesForWorker].filter((d) => !workerDaysWithAttendance?.has(d)).length
+      : 0;
+    const incapacidad = round2((salary / 30) * incapacidadDays * legalParams.incapacidad_percent);
+    const incapacidadRecords = incapacidadRecordsByWorker.get(worker.id) ?? [];
+
     const manualAdjustmentsTotal = round2(manualAdjustmentsByWorker.get(worker.id) ?? 0);
     const manualDiscountsTotal = round2(manualDiscountsByWorker.get(worker.id) ?? 0);
     const correctionsApplied = correctionsAppliedByWorker.get(worker.id) ?? [];
@@ -400,6 +515,8 @@ export function buildPayrollReport(
       primas,
       includePrimas,
       incapacidad,
+      incapacidadDays,
+      incapacidadRecords,
       totalEarned,
       healthDeduction,
       pensionDeduction,

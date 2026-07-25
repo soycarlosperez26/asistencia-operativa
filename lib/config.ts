@@ -2,7 +2,7 @@
  * Nombre de la compañía. Único lugar para cambiarlo — se usa en el título de la
  * app, el login, el encabezado y los carnets QR de los trabajadores.
  */
-export const COMPANY_NAME = "Mantenimiento, Suministros e Insumos";
+export const COMPANY_NAME = "JP Mantenimiento Suministros e Insumos";
 
 /** Ruta del logo (en /public), usado en el login, el header y los carnets QR. */
 export const COMPANY_LOGO = "/logo.jpeg";

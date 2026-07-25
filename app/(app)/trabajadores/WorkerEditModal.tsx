@@ -3,6 +3,7 @@
 import { useActionState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import type { Worker } from "@/lib/types";
+import { SHIFT_CATEGORIES, SHIFT_CATEGORY_LABELS } from "@/lib/shiftCategories";
 import { updateWorker, type WorkerFormState } from "./actions";
 
 const BLOOD_TYPES = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
@@ -96,6 +97,23 @@ export function WorkerEditModal({
               {ARL_LEVELS.map((level) => (
                 <option key={level} value={level}>
                   Nivel {level}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-neutral-700">
+              Categoría de turno
+            </label>
+            <select
+              name="shift_category"
+              defaultValue={worker.shift_category ?? ""}
+              className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand focus:ring-1 focus:ring-brand"
+            >
+              <option value="">Sin asignar (usa el horario global)</option>
+              {SHIFT_CATEGORIES.map((category) => (
+                <option key={category} value={category}>
+                  {SHIFT_CATEGORY_LABELS[category]}
                 </option>
               ))}
             </select>

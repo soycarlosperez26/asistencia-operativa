@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile } from "@/lib/supabase/profile";
-import type { BloodType } from "@/lib/types";
+import type { BloodType, WorkerShiftCategory } from "@/lib/types";
+import { SHIFT_CATEGORIES } from "@/lib/shiftCategories";
 
 export interface WorkerFormState {
   error?: string;
@@ -163,6 +164,10 @@ export async function updateWorker(
   const jobTitle = String(formData.get("job_title") ?? "").trim() || null;
   const notes = String(formData.get("notes") ?? "").trim() || null;
   const arlRiskLevel = Number(formData.get("arl_risk_level"));
+  const shiftCategoryRaw = String(formData.get("shift_category") ?? "").trim();
+  const shiftCategory = SHIFT_CATEGORIES.includes(shiftCategoryRaw as WorkerShiftCategory)
+    ? (shiftCategoryRaw as WorkerShiftCategory)
+    : null;
 
   if (!fullName || !documentId) {
     return { error: "Nombre y documento son obligatorios." };
@@ -187,6 +192,7 @@ export async function updateWorker(
       phone,
       job_title: jobTitle,
       arl_risk_level: arlRiskLevel,
+      shift_category: shiftCategory,
       notes,
     })
     .eq("id", workerId);

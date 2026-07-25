@@ -1,6 +1,11 @@
 export type UserRole = "admin" | "supervisor";
 export type AttendanceType = "entrada" | "salida";
 export type BloodType = "O+" | "O-" | "A+" | "A-" | "B+" | "B-" | "AB+" | "AB-";
+export type WorkerShiftCategory =
+  | "administrativo"
+  | "operativo_dia"
+  | "operativo_noche"
+  | "otras_obras";
 
 export interface Project {
   id: string;
@@ -35,6 +40,8 @@ export interface Worker {
   arl_risk_level: number;
   /** Notas libres del admin sobre el trabajador. */
   notes: string | null;
+  /** Categoría de turno oficial — null = sin asignar, usa el horario global de legal_parameters. */
+  shift_category: WorkerShiftCategory | null;
 }
 
 export interface AttendanceRecord {
@@ -146,6 +153,73 @@ export interface LegalParameters {
   arl_level_5_percent: number;
   /** Incapacidades — porcentaje del básico que se paga al trabajador. */
   incapacidad_percent: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Horario oficial de una categoría de turno para un año, vigente desde
+ * `effective_from` (ver lib/shiftCategories.ts). `saturday_start`/`saturday_end`
+ * null = esta categoría no tiene jornada oficial de sábado.
+ */
+export interface ShiftCategorySchedule {
+  id: string;
+  year: number;
+  category: WorkerShiftCategory;
+  /** Fecha (yyyy-mm-dd) desde la que rige este horario. */
+  effective_from: string;
+  weekday_start: string;
+  weekday_end: string;
+  weekday_lunch_start: string | null;
+  weekday_lunch_end: string | null;
+  saturday_start: string | null;
+  saturday_end: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Incapacidad real reportada de un trabajador (fechas + evidencia opcional)
+ * — ver lib/payroll.ts para cómo reemplaza el cálculo global de
+ * `incapacidad_percent` por uno basado en días reales.
+ */
+export interface WorkerIncapacidad {
+  id: string;
+  worker_id: string;
+  start_date: string;
+  end_date: string;
+  note: string | null;
+  /** Ruta dentro del bucket "incapacidades" de Supabase Storage — null = sin evidencia adjunta todavía. */
+  file_path: string | null;
+  file_name: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type PayrollCorrectionPaymentMode = "auto" | "flat_rate" | "sin_extras";
+
+/**
+ * Corrección manual de nómina para un trabajador en una fecha puntual —
+ * acuerdos especiales que no siguen las 8 categorías/factores estándar
+ * (ver lib/payroll.ts, buildPayrollReport options.corrections).
+ */
+export interface PayrollCorrection {
+  id: string;
+  worker_id: string;
+  /** Fecha (yyyy-mm-dd) a la que aplica la corrección. */
+  correction_date: string;
+  /** Reemplaza las horas trabajadas calculadas desde el QR para ese día. */
+  hours_override: number | null;
+  payment_mode: PayrollCorrectionPaymentMode;
+  /** Valor fijo por hora (pesos) cuando payment_mode = "flat_rate". */
+  flat_rate_per_hour: number | null;
+  /** null = automático; true/false fuerza festivo/no-festivo para este día. */
+  festivo_override: boolean | null;
+  /** Descuento fijo en pesos, independiente de payment_mode. */
+  discount_amount: number;
+  note: string | null;
+  created_by: string | null;
   created_at: string;
   updated_at: string;
 }

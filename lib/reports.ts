@@ -10,12 +10,12 @@ import {
 } from "@/lib/timezone";
 
 /**
- * Jornada estándar usada para calcular horas extra diurnas (HED).
- * Asunción provisional: el cliente todavía no definió reglas de horario,
- * tolerancia ni jornada oficial (ver specs_002.md sección 5). Ajustar acá
- * cuando se confirmen las reglas reales.
+ * Jornada ordinaria por defecto cuando no hay un resolver `getOrdinaryHours`
+ * (o el trabajador no tiene categoría de turno asignada) — ver
+ * lib/shiftCategories.ts para el horario oficial por categoría, vigente
+ * desde 2026-07-15.
  */
-export const STANDARD_WORKDAY_HOURS = 8;
+const DEFAULT_ORDINARY_HOURS = 8;
 
 /** Franja nocturna: 19:00–06:00 (Ley 2101 de 2021, vigente desde jul-2025). */
 export const NIGHT_START_HOUR = 19;
@@ -40,6 +40,8 @@ export interface WorkedHoursRow {
   /** Total de horas trabajadas si `isHoliday`, 0 en caso contrario. */
   holidayHours: number | null;
   hasCheckout: boolean;
+  /** Jornada ordinaria (horas) resuelta para este trabajador/fecha — umbral usado para `overtimeDay`. */
+  ordinaryHours: number;
 }
 
 /** Ventana horaria diaria a descontar de las horas trabajadas (ej. almuerzo). */
@@ -182,14 +184,21 @@ export interface WorkedHoursReportOptions {
    * no se descuenta ninguna hora muerta (comportamiento de nómina, que
    * calcula sus propias categorías por separado).
    */
-  getDeadTimeWindows?: (date: Date) => DeadTimeWindow[];
+  getDeadTimeWindows?: (date: Date, workerId: string) => DeadTimeWindow[];
   /**
    * Resuelve el horario de entrada + tolerancia aplicable a la fecha de una
    * jornada (ver lib/legalParameters.ts). Si se pasa, la entrada efectiva
    * usada para calcular horas y expuesta en `entradaAt` queda redondeada por
    * `applyShiftGracePeriod`; si no, se usa la marcación cruda tal cual.
    */
-  getShiftSchedule?: (date: Date) => ShiftSchedule | null;
+  getShiftSchedule?: (date: Date, workerId: string) => ShiftSchedule | null;
+  /**
+   * Resuelve la jornada ordinaria (horas) aplicable a la fecha/trabajador de
+   * una jornada — reemplaza el antiguo umbral fijo de 8h (ver
+   * lib/shiftCategories.ts, horario oficial por categoría de turno). Si no
+   * se pasa, se usa `DEFAULT_ORDINARY_HOURS` (8).
+   */
+  getOrdinaryHours?: (date: Date, workerId: string) => number;
 }
 
 /**
@@ -201,7 +210,7 @@ export function buildWorkedHoursReport(
   records: AttendanceRecordWithRelations[],
   options?: WorkedHoursReportOptions
 ): WorkedHoursRow[] {
-  const { getDeadTimeWindows, getShiftSchedule } = options ?? {};
+  const { getDeadTimeWindows, getShiftSchedule, getOrdinaryHours } = options ?? {};
   const byWorker = new Map<string, AttendanceRecordWithRelations[]>();
   for (const record of records) {
     const list = byWorker.get(record.worker_id) ?? [];
@@ -211,13 +220,13 @@ export function buildWorkedHoursReport(
 
   const rows: WorkedHoursRow[] = [];
 
-  const resolveEntradaDate = (rawDate: Date): Date => {
-    const schedule = getShiftSchedule?.(rawDate);
+  const resolveEntradaDate = (rawDate: Date, workerId: string): Date => {
+    const schedule = getShiftSchedule?.(rawDate, workerId);
     return schedule ? applyShiftGracePeriod(rawDate, schedule) : rawDate;
   };
 
   const pushUnmatched = (entrada: AttendanceRecordWithRelations) => {
-    const entradaDate = resolveEntradaDate(new Date(entrada.recorded_at));
+    const entradaDate = resolveEntradaDate(new Date(entrada.recorded_at), entrada.worker_id);
     rows.push({
       key: entrada.id,
       workerId: entrada.worker_id,
@@ -233,6 +242,7 @@ export function buildWorkedHoursReport(
       isHoliday: isFestivo(entradaDate),
       holidayHours: null,
       hasCheckout: false,
+      ordinaryHours: getOrdinaryHours?.(entradaDate, entrada.worker_id) ?? DEFAULT_ORDINARY_HOURS,
     });
   };
 
@@ -254,14 +264,15 @@ export function buildWorkedHoursReport(
       // filtrado. No hay forma de atribuirla a una jornada, se omite.
       if (!open) continue;
 
-      const entradaDate = resolveEntradaDate(new Date(open.recorded_at));
+      const entradaDate = resolveEntradaDate(new Date(open.recorded_at), open.worker_id);
       const salidaDate = new Date(record.recorded_at);
 
+      const ordinaryHours = getOrdinaryHours?.(entradaDate, open.worker_id) ?? DEFAULT_ORDINARY_HOURS;
       const rawHours = (salidaDate.getTime() - entradaDate.getTime()) / 3_600_000;
-      const deadWindows = getDeadTimeWindows?.(entradaDate) ?? [];
+      const deadWindows = getDeadTimeWindows?.(entradaDate, open.worker_id) ?? [];
       const deadHours = round2(deadTimeMinutesBetween(entradaDate, salidaDate, deadWindows) / 60);
       const hoursWorked = round2(Math.max(0, rawHours - deadHours));
-      const overtimeDay = round2(Math.max(0, hoursWorked - STANDARD_WORKDAY_HOURS));
+      const overtimeDay = round2(Math.max(0, hoursWorked - ordinaryHours));
       const nightHours = round2(nightMinutesBetween(entradaDate, salidaDate) / 60);
       const isHoliday = isFestivo(entradaDate);
       const holidayHours = isHoliday ? hoursWorked : 0;
@@ -281,6 +292,7 @@ export function buildWorkedHoursReport(
         isHoliday,
         holidayHours,
         hasCheckout: true,
+        ordinaryHours,
       });
       open = null;
     }

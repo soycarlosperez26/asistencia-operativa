@@ -105,3 +105,29 @@ export function isFestivo(date: Date): boolean {
   const bogota = toBogotaWallClock(date);
   return bogota.getUTCDay() === 0 || isColombianHoliday(bogota);
 }
+
+/**
+ * Fechas (yyyy-mm-dd) entre `from`/`to` (inclusive) que son domingo o
+ * festivo-lunes — días de descanso remunerado que cuentan en nómina aunque
+ * no haya marcación ese día (ver lib/payroll.ts, buildPayrollReport). `from`/
+ * `to` son fechas de calendario puras ("yyyy-mm-dd"), se recorren como tal
+ * sin pasar por ninguna zona horaria real, igual que el resto de este
+ * archivo.
+ */
+export function paidRestDaysInRange(from: string, to: string): string[] {
+  const [fromYear, fromMonth, fromDay] = from.split("-").map(Number);
+  const [toYear, toMonth, toDay] = to.split("-").map(Number);
+  const start = new Date(Date.UTC(fromYear, fromMonth - 1, fromDay));
+  const end = new Date(Date.UTC(toYear, toMonth - 1, toDay));
+
+  const result: string[] = [];
+  for (let cursor = start; cursor <= end; cursor = addDays(cursor, 1)) {
+    const dayOfWeek = cursor.getUTCDay(); // 0 = domingo, 1 = lunes
+    const isSunday = dayOfWeek === 0;
+    const isHolidayMonday = dayOfWeek === 1 && isColombianHoliday(cursor);
+    if (isSunday || isHolidayMonday) {
+      result.push(dateKey(cursor));
+    }
+  }
+  return result;
+}

@@ -3,11 +3,14 @@
 import { useEffect, useState } from "react";
 import { useActionState } from "react";
 import { useRouter } from "next/navigation";
-import type { LegalParameters } from "@/lib/types";
+import type { LegalParameters, ShiftCategorySchedule, WorkerShiftCategory } from "@/lib/types";
 import { DEFAULT_LEGAL_PARAMETER_VALUES } from "@/lib/legalParameters";
+import { SHIFT_CATEGORIES, SHIFT_CATEGORY_LABELS } from "@/lib/shiftCategories";
 import { saveLegalParameters, type ActionState } from "../actions";
+import { saveShiftSchedules, type ActionState as ShiftScheduleActionState } from "../shiftSchedulesActions";
 
 const initialState: ActionState = {};
+const initialShiftScheduleState: ShiftScheduleActionState = {};
 
 type PercentField = {
   name: keyof LegalParameters;
@@ -159,17 +162,129 @@ function Section({
   );
 }
 
+function timeValue(value: string | null | undefined): string {
+  return value ? value.slice(0, 5) : "";
+}
+
+function ShiftScheduleBlock({
+  category,
+  schedule,
+}: {
+  category: WorkerShiftCategory;
+  schedule: ShiftCategorySchedule | undefined;
+}) {
+  return (
+    <div className="rounded-xl border border-neutral-200 p-4">
+      <h3 className="text-sm font-semibold text-neutral-900">
+        {SHIFT_CATEGORY_LABELS[category]}
+      </h3>
+      <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div>
+          <label className="mb-1 block text-sm font-medium text-neutral-700">
+            Vigente desde
+          </label>
+          <input
+            name={`${category}_effective_from`}
+            type="date"
+            required
+            defaultValue={schedule?.effective_from ?? "2026-07-15"}
+            className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand focus:ring-1 focus:ring-brand"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-sm font-medium text-neutral-700">
+            Entrada (lunes a viernes)
+          </label>
+          <input
+            name={`${category}_weekday_start`}
+            type="time"
+            required
+            defaultValue={timeValue(schedule?.weekday_start)}
+            className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand focus:ring-1 focus:ring-brand"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-sm font-medium text-neutral-700">
+            Salida (lunes a viernes)
+          </label>
+          <input
+            name={`${category}_weekday_end`}
+            type="time"
+            required
+            defaultValue={timeValue(schedule?.weekday_end)}
+            className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand focus:ring-1 focus:ring-brand"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-sm font-medium text-neutral-700">
+            Almuerzo — inicio
+          </label>
+          <input
+            name={`${category}_weekday_lunch_start`}
+            type="time"
+            defaultValue={timeValue(schedule?.weekday_lunch_start)}
+            className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand focus:ring-1 focus:ring-brand"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-sm font-medium text-neutral-700">
+            Almuerzo — fin
+          </label>
+          <input
+            name={`${category}_weekday_lunch_end`}
+            type="time"
+            defaultValue={timeValue(schedule?.weekday_lunch_end)}
+            className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand focus:ring-1 focus:ring-brand"
+          />
+        </div>
+        <div className="hidden lg:block" />
+        <div>
+          <label className="mb-1 block text-sm font-medium text-neutral-700">
+            Entrada sábado
+          </label>
+          <input
+            name={`${category}_saturday_start`}
+            type="time"
+            defaultValue={timeValue(schedule?.saturday_start)}
+            className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand focus:ring-1 focus:ring-brand"
+          />
+          <p className="mt-1 text-xs text-neutral-400">Vacío = no trabaja los sábados.</p>
+        </div>
+        <div>
+          <label className="mb-1 block text-sm font-medium text-neutral-700">
+            Salida sábado
+          </label>
+          <input
+            name={`${category}_saturday_end`}
+            type="time"
+            defaultValue={timeValue(schedule?.saturday_end)}
+            className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand focus:ring-1 focus:ring-brand"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ParametrosClient({
   year,
   parameters,
+  shiftSchedules,
 }: {
   year: number;
   parameters: LegalParameters | null;
+  shiftSchedules: ShiftCategorySchedule[];
 }) {
   const router = useRouter();
   const [state, formAction, pending] = useActionState(saveLegalParameters, initialState);
   const [formKey, setFormKey] = useState(0);
   const [prevState, setPrevState] = useState(state);
+
+  const [shiftScheduleState, shiftScheduleFormAction, shiftSchedulePending] = useActionState(
+    saveShiftSchedules,
+    initialShiftScheduleState
+  );
+  const schedulesByCategory = new Map(shiftSchedules.map((s) => [s.category, s]));
 
   if (state !== prevState) {
     setPrevState(state);
@@ -180,6 +295,11 @@ export function ParametrosClient({
     if (state.success) router.refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.success]);
+
+  useEffect(() => {
+    if (shiftScheduleState.success) router.refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shiftScheduleState.success]);
 
   const values = (parameters ?? DEFAULT_LEGAL_PARAMETER_VALUES) as unknown as Record<
     string,
@@ -377,7 +497,9 @@ export function ParametrosClient({
               Dato de referencia (Ley 2101 de 2021 / Ley 2466 de 2025): la
               jornada máxima baja a 42 horas semanales desde el 15 de julio
               de 2026. Todavía no se usa en el cálculo de horas extra, que
-              sigue una jornada diaria fija de 8 horas.
+              sigue la jornada ordinaria de cada trabajador (8 horas por
+              defecto, o el horario oficial de su categoría de turno — ver
+              más abajo).
             </p>
             <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div>
@@ -439,6 +561,44 @@ export function ParametrosClient({
         >
           {pending ? "Guardando..." : `Guardar parámetros de ${year}`}
         </button>
+      </form>
+
+      <form action={shiftScheduleFormAction} className="space-y-6">
+        <input type="hidden" name="year" value={year} />
+
+        <Section
+          title="Horarios por categoría de turno"
+          hint="Horario oficial por categoría — cada trabajador se asigna a una categoría en Trabajadores. Sin categoría asignada, sigue usando el horario global de arriba."
+        >
+          <div className="space-y-4">
+            {SHIFT_CATEGORIES.map((category) => (
+              <ShiftScheduleBlock
+                key={category}
+                category={category}
+                schedule={schedulesByCategory.get(category)}
+              />
+            ))}
+          </div>
+
+          {shiftScheduleState.error && (
+            <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+              {shiftScheduleState.error}
+            </p>
+          )}
+          {shiftScheduleState.success && (
+            <p className="rounded-lg bg-brand-light px-3 py-2 text-sm text-brand-dark">
+              Horarios por categoría de {year} guardados.
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={shiftSchedulePending}
+            className="w-full rounded-lg bg-brand-dark px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand disabled:opacity-60 sm:w-auto"
+          >
+            {shiftSchedulePending ? "Guardando..." : `Guardar horarios por categoría de ${year}`}
+          </button>
+        </Section>
       </form>
     </div>
   );

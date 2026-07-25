@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile } from "@/lib/supabase/profile";
-import type { LegalParameters } from "@/lib/types";
+import type { LegalParameters, ShiftCategorySchedule } from "@/lib/types";
 import { ParametrosClient } from "./ParametrosClient";
 
 const LEGAL_PARAMETERS_COLUMNS =
@@ -23,16 +23,20 @@ export default async function ParametrosYearPage({
   if (profile.role !== "admin") redirect("/asistencia");
 
   const supabase = await createClient();
-  const { data: parameters } = await supabase
-    .from("legal_parameters")
-    .select(LEGAL_PARAMETERS_COLUMNS)
-    .eq("year", year)
-    .maybeSingle();
+  const [{ data: parameters }, { data: shiftScheduleRows }] = await Promise.all([
+    supabase
+      .from("legal_parameters")
+      .select(LEGAL_PARAMETERS_COLUMNS)
+      .eq("year", year)
+      .maybeSingle(),
+    supabase.from("shift_schedules").select("*").eq("year", year),
+  ]);
 
   return (
     <ParametrosClient
       year={year}
       parameters={parameters as LegalParameters | null}
+      shiftSchedules={(shiftScheduleRows as ShiftCategorySchedule[]) ?? []}
     />
   );
 }

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faSliders } from "@fortawesome/free-solid-svg-icons";
+import { faSliders, faPen, faFileMedical } from "@fortawesome/free-solid-svg-icons";
 import type { Project, Worker } from "@/lib/types";
 import type { PayrollByProject, WorkerPayrollRow, PayrollSummary } from "@/lib/payroll";
 import { Pagination } from "@/components/Pagination";
@@ -42,6 +42,7 @@ export function ControlClient({
   payrollPage,
   payrollTotalPages,
   totalPayrollRows,
+  incapacidadFileUrls,
 }: {
   from: string;
   to: string;
@@ -58,6 +59,8 @@ export function ControlClient({
   payrollPage: number;
   payrollTotalPages: number;
   totalPayrollRows: number;
+  /** URLs firmadas de evidencia de incapacidad, por id de registro. */
+  incapacidadFileUrls: Record<string, string>;
 }) {
   return (
     <div className="space-y-6">
@@ -87,6 +90,44 @@ export function ControlClient({
           </div>
         </div>
         <span className="text-sm font-medium text-brand-dark">Ir a Parámetros →</span>
+      </Link>
+
+      <Link
+        href="/nomina/corrections"
+        className="flex items-center justify-between gap-4 rounded-2xl bg-white p-5 shadow-sm transition hover:bg-neutral-50"
+      >
+        <div className="flex items-center gap-3">
+          <FontAwesomeIcon icon={faPen} className="h-5 w-5 text-brand-dark" />
+          <div>
+            <h2 className="text-sm font-semibold text-neutral-900">
+              Corrección de tiempos
+            </h2>
+            <p className="text-xs text-neutral-500">
+              Ajustes manuales por trabajador y día — acuerdos especiales de
+              pago que no siguen el cálculo automático.
+            </p>
+          </div>
+        </div>
+        <span className="text-sm font-medium text-brand-dark">Corregir →</span>
+      </Link>
+
+      <Link
+        href="/nomina/incapacidades"
+        className="flex items-center justify-between gap-4 rounded-2xl bg-white p-5 shadow-sm transition hover:bg-neutral-50"
+      >
+        <div className="flex items-center gap-3">
+          <FontAwesomeIcon icon={faFileMedical} className="h-5 w-5 text-brand-dark" />
+          <div>
+            <h2 className="text-sm font-semibold text-neutral-900">
+              Incapacidades
+            </h2>
+            <p className="text-xs text-neutral-500">
+              Reporta incapacidades con evidencia — el pago se calcula solo
+              sobre los días reales reportados.
+            </p>
+          </div>
+        </div>
+        <span className="text-sm font-medium text-brand-dark">Reportar →</span>
       </Link>
 
       <div className="rounded-2xl bg-white p-5 shadow-sm">
@@ -254,7 +295,12 @@ export function ControlClient({
               </p>
             )}
 
-            <PayrollTable rows={payrollRows} from={from} to={to} />
+            <PayrollTable
+              rows={payrollRows}
+              from={from}
+              to={to}
+              incapacidadFileUrls={incapacidadFileUrls}
+            />
 
             <Pagination
               basePath="/nomina"

@@ -2,14 +2,11 @@
 
 import { Fragment, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useRouter } from "next/navigation";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faFilePdf, faPen, faFileMedical, faEye } from "@fortawesome/free-solid-svg-icons";
+import { faFilePdf, faEye } from "@fortawesome/free-solid-svg-icons";
 import type { WorkerPayrollRow } from "@/lib/payroll";
 import { generatePayslipPdf } from "@/lib/payslipPdf";
 import { COMPANY_NAME } from "@/lib/config";
-import { CorrectionTimeModal } from "./corrections/CorrectionTimeModal";
-import { IncapacidadModal } from "./incapacidades/IncapacidadModal";
 import { PayrollPreviewModal } from "./PayrollPreviewModal";
 import { WorkerTimeDetailModal } from "./WorkerTimeDetailModal";
 
@@ -183,21 +180,8 @@ export function PayrollTable({
   to: string;
   incapacidadFileUrls: Record<string, string>;
 }) {
-  const router = useRouter();
   const [previewWorker, setPreviewWorker] = useState<WorkerPayrollRow | null>(null);
   const [detailWorker, setDetailWorker] = useState<WorkerPayrollRow | null>(null);
-  const [correctionWorker, setCorrectionWorker] = useState<WorkerPayrollRow | null>(null);
-  const [incapacidadWorker, setIncapacidadWorker] = useState<WorkerPayrollRow | null>(null);
-
-  function closeCorrectionModal() {
-    setCorrectionWorker(null);
-    router.refresh();
-  }
-
-  function closeIncapacidadModal() {
-    setIncapacidadWorker(null);
-    router.refresh();
-  }
 
   if (rows.length === 0) {
     return (
@@ -352,27 +336,6 @@ export function PayrollTable({
           from={from}
           to={to}
           onClose={() => setDetailWorker(null)}
-        />
-      )}
-
-      {correctionWorker && (
-        <CorrectionTimeModal
-          workerId={correctionWorker.workerId}
-          workerName={correctionWorker.workerName}
-          from={from}
-          to={to}
-          onClose={closeCorrectionModal}
-        />
-      )}
-
-      {incapacidadWorker && (
-        <IncapacidadModal
-          workerId={incapacidadWorker.workerId}
-          workerName={incapacidadWorker.workerName}
-          documentId={incapacidadWorker.documentId}
-          from={from}
-          to={to}
-          onClose={closeIncapacidadModal}
         />
       )}
     </div>

@@ -192,7 +192,7 @@ export function ControlClient({
             </p>
           </div>
 
-          <div>
+          <div className="hidden">
             <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
               <input
                 type="checkbox"

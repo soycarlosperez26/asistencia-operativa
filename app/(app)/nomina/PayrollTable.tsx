@@ -264,16 +264,6 @@ export function PayrollTable({
                 label="Vista previa"
                 onClick={() => setPreviewWorker(row)}
               />
-              <IconActionButton
-                icon={faPen}
-                label="Corregir tiempo"
-                onClick={() => setCorrectionWorker(row)}
-              />
-              <IconActionButton
-                icon={faFileMedical}
-                label="Incapacidad"
-                onClick={() => setIncapacidadWorker(row)}
-              />
               <PayslipButton row={row} from={from} to={to} />
             </div>
           </li>
@@ -335,16 +325,6 @@ export function PayrollTable({
                         icon={faEye}
                         label="Vista previa"
                         onClick={() => setPreviewWorker(row)}
-                      />
-                      <IconActionButton
-                        icon={faPen}
-                        label="Corregir tiempo"
-                        onClick={() => setCorrectionWorker(row)}
-                      />
-                      <IconActionButton
-                        icon={faFileMedical}
-                        label="Incapacidad"
-                        onClick={() => setIncapacidadWorker(row)}
                       />
                       <PayslipButton row={row} from={from} to={to} />
                     </div>

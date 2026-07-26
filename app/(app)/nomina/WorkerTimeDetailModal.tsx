@@ -217,7 +217,7 @@ export function WorkerTimeDetailModal({
                         {totalHours.toFixed(2)} h
                       </td>
                     </tr>
-                    <tr>
+                    <tr className="hidden">
                       <td className="sticky left-0 bg-white px-3 py-2 font-medium text-neutral-700">
                         Valor día
                       </td>

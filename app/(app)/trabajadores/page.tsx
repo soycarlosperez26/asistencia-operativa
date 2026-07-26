@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile } from "@/lib/supabase/profile";
-import type { Worker } from "@/lib/types";
+import type { Project, Worker } from "@/lib/types";
 import { WorkersClient } from "./WorkersClient";
 
 const PAGE_SIZE = 15;
@@ -53,7 +53,7 @@ export default async function TrabajadoresPage({
   let workersQuery = supabase
     .from("workers")
     .select(
-      "id, full_name, document_id, qr_token, active, created_at, monthly_salary, birth_date, blood_type, email, phone, job_title, arl_risk_level, notes, shift_category"
+      "id, full_name, document_id, qr_token, active, created_at, monthly_salary, birth_date, blood_type, email, phone, job_title, arl_risk_level, notes, shift_category, project_id"
     )
     .order("full_name");
   if (orFilter) workersQuery = workersQuery.or(orFilter);
@@ -63,6 +63,12 @@ export default async function TrabajadoresPage({
   const rangeTo = rangeFrom + PAGE_SIZE - 1;
   const { data: workers } = await workersQuery.range(rangeFrom, rangeTo);
 
+  const { data: projectsData } = await supabase
+    .from("projects")
+    .select("id, name, active, created_at")
+    .eq("active", true)
+    .order("name");
+
   return (
     <WorkersClient
       workers={(workers as Worker[]) ?? []}
@@ -71,6 +77,7 @@ export default async function TrabajadoresPage({
       totalPages={totalPages}
       query={query}
       status={status}
+      projects={(projectsData as Project[]) ?? []}
     />
   );
 }

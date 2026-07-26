@@ -4,6 +4,7 @@ import { useEffect, useState, useTransition } from "react";
 import { useActionState } from "react";
 import { useRouter } from "next/navigation";
 import type { Worker } from "@/lib/types";
+import { formatLongDate } from "@/lib/timezone";
 import { WorkerFilterField } from "@/app/(app)/reportes/WorkerFilterField";
 import { createIncapacidad, deleteIncapacidad, type ActionState } from "./actions";
 
@@ -168,8 +169,8 @@ export function IncapacidadesClient({
                   <td className="py-2 pr-3 font-medium text-neutral-900">
                     {row.workerName} ({row.documentId})
                   </td>
-                  <td className="py-2 pr-3">{row.startDate}</td>
-                  <td className="py-2 pr-3">{row.endDate}</td>
+                  <td className="py-2 pr-3 whitespace-nowrap">{formatLongDate(row.startDate)}</td>
+                  <td className="py-2 pr-3 whitespace-nowrap">{formatLongDate(row.endDate)}</td>
                   <td className="py-2 pr-3 text-neutral-600">{row.note ?? "—"}</td>
                   <td className="py-2 pr-3">
                     {row.fileUrl ? (

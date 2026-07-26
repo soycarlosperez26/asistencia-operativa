@@ -5,10 +5,10 @@ import { getCurrentProfile } from "@/lib/supabase/profile";
 import {
   buildWorkedHoursReport,
   dateRangeBoundsISO,
-  formatReportDate,
   formatReportTime,
   type WorkedHoursRow,
 } from "@/lib/reports";
+import { formatLongDate } from "@/lib/timezone";
 import { DEFAULT_LEGAL_PARAMETER_VALUES } from "@/lib/legalParameters";
 import { resolveWorkerDaySchedule, type LegacyScheduleParams } from "@/lib/shiftCategories";
 import type {
@@ -332,7 +332,7 @@ export default async function ReportesPage({
                       </td>
                       <td className="px-3 py-2 text-neutral-600">
                         <div className="flex items-center gap-1.5">
-                          {formatReportDate(row.date)}
+                          {formatLongDate(row.date)}
                           {row.isHoliday && (
                             <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-700">
                               Festivo

@@ -48,7 +48,7 @@ export default async function AsistenciaPage({
     );
   }
 
-  const selectedValue = projectParam ?? projects[0].id;
+  const selectedValue = projectParam ?? ALL_PROJECTS_VALUE;
   const viewingAll = selectedValue === ALL_PROJECTS_VALUE;
   const project = viewingAll
     ? null

@@ -6,6 +6,8 @@ export type WorkerShiftCategory =
   | "operativo_dia"
   | "operativo_noche"
   | "otras_obras";
+/** Cargo del trabajador — determina si se le pide un proyecto asignado (ver Trabajadores). */
+export type WorkerCargo = "operario" | "administrativo";
 
 export interface Project {
   id: string;
@@ -42,6 +44,8 @@ export interface Worker {
   notes: string | null;
   /** Categoría de turno oficial — null = sin asignar, usa el horario global de legal_parameters. */
   shift_category: WorkerShiftCategory | null;
+  /** Proyecto asignado — obligatorio si `job_title` es "operario", null si es "administrativo". */
+  project_id: string | null;
 }
 
 export interface AttendanceRecord {

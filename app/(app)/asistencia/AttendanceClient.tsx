@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useGps } from "@/lib/useGps";
 import { ALL_PROJECTS_VALUE, computePresentCount } from "@/lib/attendance";
-import { BOGOTA_TIME_ZONE } from "@/lib/timezone";
+import { bogotaDateKey, formatLongDate } from "@/lib/timezone";
+import { formatReportTime } from "@/lib/reports";
 import { GPS_ENABLED } from "@/lib/config";
 import { QrScannerModal } from "@/components/QrScannerModal";
 import type { AttendanceRecordWithRelations, Project } from "@/lib/types";
@@ -89,14 +90,14 @@ export function AttendanceClient({
     setPendingScan({ qrToken, workerName: result.worker?.full_name ?? "Supervisor" });
   }
 
-  async function handleConfirmObservations(observations: string) {
-    if (!pendingScan || !project) return;
+  async function handleConfirmObservations(projectId: string, observations: string) {
+    if (!pendingScan || !projectId) return;
     setPending(true);
     setFeedback(null);
 
     const result = await registerAttendance({
       qrToken: pendingScan.qrToken,
-      projectId: project.id,
+      projectId,
       gps:
         GPS_ENABLED && gps.reading
           ? { lat: gps.reading.lat, lng: gps.reading.lng, accuracy: gps.reading.accuracy }
@@ -134,8 +135,7 @@ export function AttendanceClient({
         </div>
         <button
           onClick={() => setScannerOpen(true)}
-          disabled={pending || viewingAll}
-          title={viewingAll ? "Selecciona un proyecto para registrar asistencia." : undefined}
+          disabled={pending}
           className="w-full rounded-lg bg-brand-dark px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand disabled:opacity-60 sm:w-auto"
         >
           {pending ? "Registrando..." : "Registrar Asistencia"}
@@ -226,14 +226,8 @@ export function AttendanceClient({
                   </p>
                 )}
                 <p className="mt-0.5 text-xs text-neutral-400">
-                  {new Date(record.recorded_at).toLocaleString("es-CO", {
-                    timeZone: BOGOTA_TIME_ZONE,
-                    day: "2-digit",
-                    month: "2-digit",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    hour12: false,
-                  })}
+                  {formatLongDate(bogotaDateKey(new Date(record.recorded_at)))},{" "}
+                  {formatReportTime(record.recorded_at)}
                 </p>
               </li>
             ))}
@@ -251,6 +245,8 @@ export function AttendanceClient({
       {pendingScan && (
         <ObservationsModal
           workerName={pendingScan.workerName}
+          projects={projects}
+          defaultProjectId={project?.id ?? ""}
           pending={pending}
           onConfirm={handleConfirmObservations}
           onCancel={() => setPendingScan(null)}

@@ -64,3 +64,31 @@ export function daysAgoBogotaISODate(days: number): string {
 export function startOfTodayBogotaISO(): string {
   return bogotaMidnightUTC(todayBogotaISODate()).toISOString();
 }
+
+const WEEKDAY_LABELS_ES = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
+const MONTH_LABELS_ES = [
+  "Enero",
+  "Febrero",
+  "Marzo",
+  "Abril",
+  "Mayo",
+  "Junio",
+  "Julio",
+  "Agosto",
+  "Septiembre",
+  "Octubre",
+  "Noviembre",
+  "Diciembre",
+];
+
+/**
+ * Formato de fecha largo para mostrar en pantalla, ej. "Lun. 07 de Enero
+ * 2026", a partir de una fecha "YYYY-MM-DD". Usa etiquetas fijas en español
+ * en vez de `Intl`/`toLocaleDateString` para no depender de la configuración
+ * regional del navegador/proceso — mismo motivo que el resto de este archivo.
+ */
+export function formatLongDate(dateKey: string): string {
+  const [year, month, day] = parseDateKey(dateKey);
+  const weekday = new Date(Date.UTC(year, month, day)).getUTCDay();
+  return `${WEEKDAY_LABELS_ES[weekday]}. ${String(day).padStart(2, "0")} de ${MONTH_LABELS_ES[month]} ${year}`;
+}

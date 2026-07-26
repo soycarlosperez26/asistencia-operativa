@@ -1,25 +1,35 @@
 "use client";
 
-import { useActionState, useEffect } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { Worker } from "@/lib/types";
+import type { Project, Worker, WorkerCargo } from "@/lib/types";
 import { SHIFT_CATEGORIES, SHIFT_CATEGORY_LABELS } from "@/lib/shiftCategories";
 import { updateWorker, type WorkerFormState } from "./actions";
 
 const BLOOD_TYPES = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
 const ARL_LEVELS = [1, 2, 3, 4, 5];
 
+const CARGO_OPTIONS: { value: WorkerCargo; label: string }[] = [
+  { value: "operario", label: "Operario" },
+  { value: "administrativo", label: "Administrativo" },
+];
+
 const initialState: WorkerFormState = {};
 
 export function WorkerEditModal({
   worker,
+  projects,
   onClose,
 }: {
   worker: Worker;
+  projects: Project[];
   onClose: () => void;
 }) {
   const router = useRouter();
   const [state, formAction, pending] = useActionState(updateWorker, initialState);
+  const [cargo, setCargo] = useState<WorkerCargo>(
+    worker.job_title === "administrativo" ? "administrativo" : "operario"
+  );
 
   useEffect(() => {
     if (state.success) {
@@ -167,28 +177,46 @@ export function WorkerEditModal({
               className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand focus:ring-1 focus:ring-brand"
             />
           </div>
-          <div className="sm:col-span-2">
+          <div>
             <label className="mb-1 block text-sm font-medium text-neutral-700">
               Cargo
             </label>
-            <input
+            <select
               name="job_title"
-              defaultValue={worker.job_title ?? ""}
+              required
+              value={cargo}
+              onChange={(e) => setCargo(e.target.value as WorkerCargo)}
               className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand focus:ring-1 focus:ring-brand"
-            />
+            >
+              {CARGO_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </div>
-          <div className="sm:col-span-2">
-            <label className="mb-1 block text-sm font-medium text-neutral-700">
-              Notas
-            </label>
-            <textarea
-              name="notes"
-              rows={3}
-              defaultValue={worker.notes ?? ""}
-              placeholder="Observaciones sobre el trabajador..."
-              className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand focus:ring-1 focus:ring-brand"
-            />
-          </div>
+          {cargo === "operario" && (
+            <div>
+              <label className="mb-1 block text-sm font-medium text-neutral-700">
+                Proyecto
+              </label>
+              <select
+                name="project_id"
+                required
+                defaultValue={worker.project_id ?? ""}
+                className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand focus:ring-1 focus:ring-brand"
+              >
+                <option value="" disabled>
+                  Selecciona un proyecto
+                </option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {state.error && (
             <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:col-span-2">

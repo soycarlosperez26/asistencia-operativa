@@ -6,6 +6,7 @@ import { faStickyNote, faPaperclip } from "@fortawesome/free-solid-svg-icons";
 import type { PayrollCorrectionPaymentMode } from "@/lib/types";
 import type { HoursCompensationSummary } from "@/lib/payroll";
 import { formatReportTime } from "@/lib/reports";
+import { formatLongDate } from "@/lib/timezone";
 import { upsertPayrollCorrection, deletePayrollCorrection } from "./actions";
 import { upsertDayIncapacidad, removeDayIncapacidad } from "../incapacidades/dayActions";
 import { DayNoteModal, type NoteSavedPayload } from "./DayNoteModal";
@@ -13,8 +14,8 @@ import { DayNoteModal, type NoteSavedPayload } from "./DayNoteModal";
 export interface CorrectionRowData {
   date: string;
   projectName: string;
-  /** Marcación real de entrada (ISO) — siempre presente, es lo que dispara la sesión del día. */
-  entradaAt: string;
+  /** Marcación real de entrada (ISO) — null solo para los días de descanso pagado sintéticos que agrega `getWorkerTimeDetailRows` (domingo/festivo sin marcación real). */
+  entradaAt: string | null;
   /** Marcación real de salida (ISO) — null si el trabajador nunca marcó salida ese día. */
   salidaAt: string | null;
   /** Horas efectivas que se pagan ese día (ya refleja `hoursOverride`/`sin_extras` si hay corrección). */
@@ -332,7 +333,9 @@ export function CorrectionsClient({
             const hasNote = incapState.id ? !!(incapState.note || incapState.fileUrl) : !!rowState.note;
             return (
               <tr key={row.date} className="border-b border-neutral-100 align-top">
-                <td className="py-2 pr-3 font-medium text-neutral-900">{row.date}</td>
+                <td className="py-2 pr-3 font-medium text-neutral-900 whitespace-nowrap">
+                  {formatLongDate(row.date)}
+                </td>
                 <td className="py-2 pr-3 text-neutral-600">{formatTime(row.entradaAt)}</td>
                 <td className="py-2 pr-3 text-neutral-600">{formatTime(row.salidaAt)}</td>
                 <td className="py-2 pr-3 text-neutral-600">{row.hoursWorked.toFixed(2)}</td>

@@ -3,7 +3,7 @@
 import { useActionState, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { Worker } from "@/lib/types";
+import type { Project, Worker, WorkerCargo } from "@/lib/types";
 import { WorkerQrCard } from "@/components/WorkerQrCard";
 import { Pagination } from "@/components/Pagination";
 import type { WorkerStatusFilter } from "./page";
@@ -14,6 +14,11 @@ import { WorkerEditModal } from "./WorkerEditModal";
 const initialState: WorkerFormState = {};
 
 const BLOOD_TYPES = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
+
+const CARGO_OPTIONS: { value: WorkerCargo; label: string }[] = [
+  { value: "operario", label: "Operario" },
+  { value: "administrativo", label: "Administrativo" },
+];
 
 const STATUS_TABS: { value: WorkerStatusFilter; label: string }[] = [
   { value: "active", label: "Activos" },
@@ -45,6 +50,7 @@ export function WorkersClient({
   totalPages,
   query,
   status,
+  projects,
 }: {
   workers: Worker[];
   totalCount: number;
@@ -52,6 +58,7 @@ export function WorkersClient({
   totalPages: number;
   query: string;
   status: WorkerStatusFilter;
+  projects: Project[];
 }) {
   const router = useRouter();
   const [state, formAction, pending] = useActionState(createWorker, initialState);
@@ -60,6 +67,7 @@ export function WorkersClient({
   const [formKey, setFormKey] = useState(0);
   const [prevState, setPrevState] = useState(state);
   const [createOpen, setCreateOpen] = useState(false);
+  const [createCargo, setCreateCargo] = useState<WorkerCargo>("operario");
 
   if (state !== prevState) {
     setPrevState(state);
@@ -67,6 +75,7 @@ export function WorkersClient({
       // Remonta el formulario (key distinta) para limpiar los campos.
       setFormKey((key) => key + 1);
       setCreateOpen(false);
+      setCreateCargo("operario");
     }
   }
 
@@ -177,13 +186,44 @@ export function WorkersClient({
             </div>
             <div>
               <label className="mb-1 block text-sm font-medium text-neutral-700">
-                Cargo (opcional)
+                Cargo
               </label>
-              <input
+              <select
                 name="job_title"
+                required
+                value={createCargo}
+                onChange={(e) => setCreateCargo(e.target.value as WorkerCargo)}
                 className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand focus:ring-1 focus:ring-brand"
-              />
+              >
+                {CARGO_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
+            {createCargo === "operario" && (
+              <div>
+                <label className="mb-1 block text-sm font-medium text-neutral-700">
+                  Proyecto
+                </label>
+                <select
+                  name="project_id"
+                  required
+                  defaultValue=""
+                  className="w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm outline-none focus:border-brand focus:ring-1 focus:ring-brand"
+                >
+                  <option value="" disabled>
+                    Selecciona un proyecto
+                  </option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="flex items-end sm:col-span-2 lg:col-span-3">
               <button
@@ -312,6 +352,7 @@ export function WorkersClient({
       {editingWorker && (
         <WorkerEditModal
           worker={editingWorker}
+          projects={projects}
           onClose={() => setEditingWorker(null)}
         />
       )}

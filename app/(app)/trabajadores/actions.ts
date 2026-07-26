@@ -3,8 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile } from "@/lib/supabase/profile";
-import type { BloodType, WorkerShiftCategory } from "@/lib/types";
+import type { BloodType, WorkerCargo, WorkerShiftCategory } from "@/lib/types";
 import { SHIFT_CATEGORIES } from "@/lib/shiftCategories";
+
+const WORKER_CARGOS: WorkerCargo[] = ["operario", "administrativo"];
 
 export interface WorkerFormState {
   error?: string;
@@ -84,7 +86,8 @@ export async function createWorker(
     : null;
   const email = String(formData.get("email") ?? "").trim() || null;
   const phone = String(formData.get("phone") ?? "").trim() || null;
-  const jobTitle = String(formData.get("job_title") ?? "").trim() || null;
+  const jobTitleRaw = String(formData.get("job_title") ?? "").trim();
+  const projectIdRaw = String(formData.get("project_id") ?? "").trim();
 
   if (!fullName || !documentId) {
     return { error: "Nombre y documento son obligatorios." };
@@ -92,6 +95,14 @@ export async function createWorker(
   if (salaryRaw && (!Number.isFinite(monthlySalary) || (monthlySalary ?? -1) < 0)) {
     return { error: "El salario no es válido." };
   }
+  if (!WORKER_CARGOS.includes(jobTitleRaw as WorkerCargo)) {
+    return { error: "El cargo debe ser Operario o Administrativo." };
+  }
+  const jobTitle = jobTitleRaw as WorkerCargo;
+  if (jobTitle === "operario" && !projectIdRaw) {
+    return { error: "Selecciona el proyecto del operario." };
+  }
+  const projectId = jobTitle === "operario" ? projectIdRaw : null;
 
   const supabase = await createClient();
   const { error } = await supabase.from("workers").insert({
@@ -103,6 +114,7 @@ export async function createWorker(
     email,
     phone,
     job_title: jobTitle,
+    project_id: projectId,
   });
 
   if (error) {
@@ -161,8 +173,8 @@ export async function updateWorker(
     : null;
   const email = String(formData.get("email") ?? "").trim() || null;
   const phone = String(formData.get("phone") ?? "").trim() || null;
-  const jobTitle = String(formData.get("job_title") ?? "").trim() || null;
-  const notes = String(formData.get("notes") ?? "").trim() || null;
+  const jobTitleRaw = String(formData.get("job_title") ?? "").trim();
+  const projectIdRaw = String(formData.get("project_id") ?? "").trim();
   const arlRiskLevel = Number(formData.get("arl_risk_level"));
   const shiftCategoryRaw = String(formData.get("shift_category") ?? "").trim();
   const shiftCategory = SHIFT_CATEGORIES.includes(shiftCategoryRaw as WorkerShiftCategory)
@@ -178,6 +190,14 @@ export async function updateWorker(
   if (!Number.isInteger(arlRiskLevel) || arlRiskLevel < 1 || arlRiskLevel > 5) {
     return { error: "El nivel de riesgo ARL no es válido." };
   }
+  if (!WORKER_CARGOS.includes(jobTitleRaw as WorkerCargo)) {
+    return { error: "El cargo debe ser Operario o Administrativo." };
+  }
+  const jobTitle = jobTitleRaw as WorkerCargo;
+  if (jobTitle === "operario" && !projectIdRaw) {
+    return { error: "Selecciona el proyecto del operario." };
+  }
+  const projectId = jobTitle === "operario" ? projectIdRaw : null;
 
   const supabase = await createClient();
   const { error } = await supabase
@@ -191,9 +211,9 @@ export async function updateWorker(
       email,
       phone,
       job_title: jobTitle,
+      project_id: projectId,
       arl_risk_level: arlRiskLevel,
       shift_category: shiftCategory,
-      notes,
     })
     .eq("id", workerId);
 

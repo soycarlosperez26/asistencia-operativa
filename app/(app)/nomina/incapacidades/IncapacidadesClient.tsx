@@ -23,9 +23,12 @@ export interface IncapacidadRowData {
 export function IncapacidadesClient({
   workerOptions,
   rows,
+  fixedWorker,
 }: {
   workerOptions: Pick<Worker, "id" | "full_name" | "document_id">[];
   rows: IncapacidadRowData[];
+  /** Cuando se usa desde el modal inline de un trabajador ya conocido — oculta el buscador y fija el trabajador en el formulario. */
+  fixedWorker?: Pick<Worker, "id" | "full_name" | "document_id">;
 }) {
   const router = useRouter();
   const [state, formAction, pending] = useActionState(createIncapacidad, initialState);
@@ -62,7 +65,19 @@ export function IncapacidadesClient({
         <h2 className="mb-4 text-lg font-bold text-neutral-900">Reportar incapacidad</h2>
         <form key={formKey} action={formAction} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <WorkerFilterField workers={workerOptions} />
+            {fixedWorker ? (
+              <div>
+                <label className="mb-1 block text-sm font-medium text-neutral-700">
+                  Trabajador
+                </label>
+                <input type="hidden" name="worker" value={fixedWorker.id} />
+                <p className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-sm text-neutral-700">
+                  {fixedWorker.full_name} ({fixedWorker.document_id})
+                </p>
+              </div>
+            ) : (
+              <WorkerFilterField workers={workerOptions} />
+            )}
             <div>
               <label className="mb-1 block text-sm font-medium text-neutral-700">
                 Fecha desde

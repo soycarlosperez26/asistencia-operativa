@@ -1,8 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faSliders, faPen, faFileMedical } from "@fortawesome/free-solid-svg-icons";
 import type { Project, Worker } from "@/lib/types";
 import type { PayrollByProject, WorkerPayrollRow, PayrollSummary } from "@/lib/payroll";
 import { Pagination } from "@/components/Pagination";
@@ -32,6 +30,7 @@ export function ControlClient({
   projects,
   selectedProjectId,
   payrollYear,
+  searched,
   payrollRows,
   payrollSummary,
   payrollByProject,
@@ -39,6 +38,7 @@ export function ControlClient({
   activeWorkers,
   selectedWorkerId,
   includePrimas,
+  compensateHours,
   payrollPage,
   payrollTotalPages,
   totalPayrollRows,
@@ -49,6 +49,8 @@ export function ControlClient({
   projects: Project[];
   selectedProjectId: string;
   payrollYear: number;
+  /** true si el usuario ya pulsó "Calcular" en esta carga — antes de eso no se muestran resultados. */
+  searched: boolean;
   payrollRows: WorkerPayrollRow[];
   payrollSummary: PayrollSummary;
   payrollByProject: PayrollByProject[];
@@ -56,6 +58,8 @@ export function ControlClient({
   activeWorkers: Pick<Worker, "id" | "full_name" | "document_id">[];
   selectedWorkerId: string;
   includePrimas: boolean;
+  /** Si compensar horas faltantes con horas extra dentro del período (ver lib/payroll.ts, computeHoursCompensation) — default ON. */
+  compensateHours: boolean;
   payrollPage: number;
   payrollTotalPages: number;
   totalPayrollRows: number;
@@ -72,63 +76,6 @@ export function ControlClient({
           plantillas de Excel de la empresa.
         </p>
       </div>
-
-      <Link
-        href={`/parametros/${payrollYear}`}
-        className="flex items-center justify-between gap-4 rounded-2xl bg-white p-5 shadow-sm transition hover:bg-neutral-50"
-      >
-        <div className="flex items-center gap-3">
-          <FontAwesomeIcon icon={faSliders} className="h-5 w-5 text-brand-dark" />
-          <div>
-            <h2 className="text-sm font-semibold text-neutral-900">
-              Parámetros legales
-            </h2>
-            <p className="text-xs text-neutral-500">
-              Salario mínimo, factores, aportes y horario de jornada — se
-              editan en Parámetros, organizados por año.
-            </p>
-          </div>
-        </div>
-        <span className="text-sm font-medium text-brand-dark">Ir a Parámetros →</span>
-      </Link>
-
-      <Link
-        href="/nomina/corrections"
-        className="flex items-center justify-between gap-4 rounded-2xl bg-white p-5 shadow-sm transition hover:bg-neutral-50"
-      >
-        <div className="flex items-center gap-3">
-          <FontAwesomeIcon icon={faPen} className="h-5 w-5 text-brand-dark" />
-          <div>
-            <h2 className="text-sm font-semibold text-neutral-900">
-              Corrección de tiempos
-            </h2>
-            <p className="text-xs text-neutral-500">
-              Ajustes manuales por trabajador y día — acuerdos especiales de
-              pago que no siguen el cálculo automático.
-            </p>
-          </div>
-        </div>
-        <span className="text-sm font-medium text-brand-dark">Corregir →</span>
-      </Link>
-
-      <Link
-        href="/nomina/incapacidades"
-        className="flex items-center justify-between gap-4 rounded-2xl bg-white p-5 shadow-sm transition hover:bg-neutral-50"
-      >
-        <div className="flex items-center gap-3">
-          <FontAwesomeIcon icon={faFileMedical} className="h-5 w-5 text-brand-dark" />
-          <div>
-            <h2 className="text-sm font-semibold text-neutral-900">
-              Incapacidades
-            </h2>
-            <p className="text-xs text-neutral-500">
-              Reporta incapacidades con evidencia — el pago se calcula solo
-              sobre los días reales reportados.
-            </p>
-          </div>
-        </div>
-        <span className="text-sm font-medium text-brand-dark">Reportar →</span>
-      </Link>
 
       <div className="rounded-2xl bg-white p-5 shadow-sm">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
@@ -147,17 +94,20 @@ export function ControlClient({
               {payrollYear}.
             </p>
           </div>
-          <PayrollExcelExport
-            from={from}
-            to={to}
-            payrollByProject={payrollByProject}
-          />
+          {searched && hasParamsForPeriod && (
+            <PayrollExcelExport
+              from={from}
+              to={to}
+              payrollByProject={payrollByProject}
+            />
+          )}
         </div>
 
         <form
           method="get"
           className="mb-5 space-y-3 rounded-xl bg-neutral-50 p-4"
         >
+          <input type="hidden" name="searched" value="1" />
           <div className="flex flex-wrap items-end gap-3">
             <div>
               <label className="mb-1 block text-sm font-medium text-neutral-700">
@@ -241,23 +191,41 @@ export function ControlClient({
               prorratea sola en cada período.
             </p>
           </div>
+
+          <div>
+            <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
+              <input
+                type="checkbox"
+                name="compensateHours"
+                value="1"
+                defaultChecked={compensateHours}
+                className="h-4 w-4 rounded border-neutral-300 text-brand focus:ring-brand"
+              />
+              Compensar horas faltantes con horas extra del período
+            </label>
+            <p className="mt-1 text-xs text-neutral-400">
+              Si un día tiene menos horas que la jornada legal y otro día del
+              mismo período tiene de más, la falta se compensa con el
+              excedente antes de pagar horas extra.
+            </p>
+          </div>
         </form>
 
-        {includePrimas && (
+        {searched && includePrimas && (
           <p className="mb-4 rounded-lg bg-brand-light px-3 py-2 text-sm text-brand-dark">
             Primas incluidas en este período — el cálculo y los volantes de
             este rango de fechas ya suman la prima de servicios.
           </p>
         )}
 
-        {!hasParamsForPeriod ? (
+        {!searched ? null : !hasParamsForPeriod ? (
           <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
-            No hay parámetros legales guardados para {payrollYear}. Guardá los
-            parámetros de ese año en{" "}
+            No hay parámetros legales guardados para {payrollYear}. Faltan por
+            completar en{" "}
             <Link href={`/parametros/${payrollYear}`} className="font-semibold underline">
               Parámetros
             </Link>{" "}
-            antes de calcular la nómina.
+            antes de poder calcular la nómina.
           </p>
         ) : (
           <>
@@ -310,6 +278,7 @@ export function ControlClient({
                 project: selectedProjectId,
                 worker: selectedWorkerId || undefined,
                 includePrimas: includePrimas ? "1" : undefined,
+                searched: "1",
               }}
               page={payrollPage}
               totalPages={payrollTotalPages}

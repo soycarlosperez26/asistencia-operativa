@@ -1,7 +1,12 @@
 import { parseTimeOfDay, type DeadTimeWindow, type ShiftSchedule } from "@/lib/reports";
 import { toBogotaWallClock, bogotaDateKey } from "@/lib/timezone";
 import { legalParametersToDeadTimeWindows, legalParametersToShiftSchedule } from "@/lib/legalParameters";
-import type { LegalParameters, ShiftCategorySchedule, WorkerShiftCategory } from "@/lib/types";
+import type {
+  LegalParameters,
+  ProjectSchedule,
+  ShiftCategorySchedule,
+  WorkerShiftCategory,
+} from "@/lib/types";
 
 /** Subconjunto de `legal_parameters` que necesita el horario global legado (fallback). */
 export type LegacyScheduleParams = Pick<
@@ -61,6 +66,8 @@ export interface ResolvedDaySchedule {
   deadTimeWindows: DeadTimeWindow[];
   /** Reemplaza el antiguo STANDARD_WORKDAY_HOURS fijo — umbral de hora extra. */
   ordinaryHours: number;
+  /** Hora de salida de la jornada resuelta para este día — usada para prellenar el cierre manual de salida en Reportes (ver app/(app)/reportes/actions.ts). */
+  shiftEnd: { hour: number; minute: number } | null;
 }
 
 function scheduleFromTimes(
@@ -71,6 +78,7 @@ function scheduleFromTimes(
   graceMinutes: number
 ): ResolvedDaySchedule {
   const { hour, minute } = parseTimeOfDay(start);
+  const shiftEnd = parseTimeOfDay(end);
   return {
     shiftSchedule: { startHour: hour, startMinute: minute, graceMinutes },
     deadTimeWindows:
@@ -81,31 +89,67 @@ function scheduleFromTimes(
           })
         : [],
     ordinaryHours: computeOrdinaryHours(start, end, lunchStart, lunchEnd),
+    shiftEnd: { hour: shiftEnd.hour, minute: shiftEnd.minute },
   };
 }
 
 /**
  * Resuelve el horario efectivo (entrada/salida/almuerzo/jornada ordinaria)
- * de un trabajador para una fecha puntual, según su categoría de turno
- * oficial (ver migración 0012_shift_categories.sql).
+ * de un trabajador para una fecha puntual.
  *
- * Sin categoría asignada, sin horario cargado para esa categoría/año, o
- * fecha anterior a `effective_from` → usa el horario global legado de
- * `legal_parameters` (comportamiento sin cambios respecto a antes de esta
- * feature — así ningún trabajador/año existente cambia hasta que el admin
- * asigne categorías).
+ * Orden de prioridad (confirmado con el cliente 2026-07-25): horario propio
+ * del proyecto (`project_schedules`, si existe) siempre gana → si no hay,
+ * categoría de turno oficial del trabajador (ver migración
+ * 0012_shift_categories.sql) → si tampoco, horario global legado de
+ * `legal_parameters`. Sin horario de proyecto ni categoría asignada, o fecha
+ * anterior a `effective_from` de la categoría, el comportamiento es idéntico
+ * al de antes de esta feature — ningún trabajador/proyecto existente cambia
+ * hasta que el admin configure alguno de los dos.
  */
 export function resolveWorkerDaySchedule(params: {
   date: Date;
   category: WorkerShiftCategory | null;
   schedulesByCategory: Map<WorkerShiftCategory, ShiftCategorySchedule>;
   legalParams: LegacyScheduleParams;
+  /** Proyecto donde se marcó la asistencia — su horario propio, si existe, gana sobre todo lo demás. */
+  projectId?: string | null;
+  schedulesByProject?: Map<string, ProjectSchedule>;
 }): ResolvedDaySchedule {
-  const { date, category, schedulesByCategory, legalParams } = params;
+  const { date, category, schedulesByCategory, legalParams, projectId, schedulesByProject } = params;
+
+  const projectSchedule = projectId ? schedulesByProject?.get(projectId) : undefined;
+  if (projectSchedule) {
+    const isSaturdayForProject = toBogotaWallClock(date).getUTCDay() === 6;
+    const hasProjectSaturdaySchedule =
+      projectSchedule.saturday_start != null && projectSchedule.saturday_end != null;
+
+    if (isSaturdayForProject && hasProjectSaturdaySchedule) {
+      return scheduleFromTimes(
+        projectSchedule.saturday_start!,
+        projectSchedule.saturday_end!,
+        null,
+        null,
+        legalParams.grace_minutes
+      );
+    }
+
+    // Resto de días, o sábado sin jornada propia para este proyecto — cae al
+    // horario de lunes a viernes del propio proyecto, no a la categoría ni al
+    // horario global, porque el horario de proyecto siempre gana.
+    return scheduleFromTimes(
+      projectSchedule.weekday_start,
+      projectSchedule.weekday_end,
+      projectSchedule.weekday_lunch_start,
+      projectSchedule.weekday_lunch_end,
+      legalParams.grace_minutes
+    );
+  }
+
   const schedule = category ? schedulesByCategory.get(category) : undefined;
   const dateKey = bogotaDateKey(date);
 
   if (!schedule || dateKey < schedule.effective_from) {
+    const legacyShiftEnd = parseTimeOfDay(legalParams.shift_end);
     return {
       shiftSchedule: legalParametersToShiftSchedule(legalParams),
       deadTimeWindows: legalParametersToDeadTimeWindows(legalParams),
@@ -115,6 +159,7 @@ export function resolveWorkerDaySchedule(params: {
         legalParams.lunch_break_start,
         legalParams.lunch_break_end
       ),
+      shiftEnd: { hour: legacyShiftEnd.hour, minute: legacyShiftEnd.minute },
     };
   }
 

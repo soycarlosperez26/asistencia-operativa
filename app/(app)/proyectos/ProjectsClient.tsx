@@ -2,24 +2,29 @@
 
 import { useActionState, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { Project } from "@/lib/types";
+import type { Project, ProjectSchedule } from "@/lib/types";
 import {
   createProject,
   deleteProject,
   toggleProjectActive,
   type ActionState,
 } from "./actions";
+import { ProjectScheduleModal } from "./ProjectScheduleModal";
 
 const initialState: ActionState = {};
 
 function ProjectRow({
   project,
   archived,
+  schedule,
+  onOpenSchedule,
   rowError,
   setRowError,
 }: {
   project: Project;
   archived: boolean;
+  schedule: ProjectSchedule | null;
+  onOpenSchedule: () => void;
   rowError: string | undefined;
   setRowError: (error: string | undefined) => void;
 }) {
@@ -37,9 +42,20 @@ function ProjectRow({
             >
               {project.active ? "Activo" : "Archivado"}
             </span>
+            {schedule && (
+              <span className="ml-2 rounded-full bg-brand-light px-2 py-0.5 text-xs font-semibold text-brand-dark">
+                Horario propio
+              </span>
+            )}
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            onClick={onOpenSchedule}
+            className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 hover:bg-neutral-50"
+          >
+            Horario
+          </button>
           <button
             disabled={pending}
             onClick={async () => {
@@ -86,11 +102,18 @@ function ProjectRow({
   );
 }
 
-export function ProjectsClient({ projects }: { projects: Project[] }) {
+export function ProjectsClient({
+  projects,
+  schedulesByProjectId,
+}: {
+  projects: Project[];
+  schedulesByProjectId: Record<string, ProjectSchedule>;
+}) {
   const [state, formAction, pending] = useActionState(createProject, initialState);
   const [formKey, setFormKey] = useState(0);
   const [prevState, setPrevState] = useState(state);
   const [rowErrors, setRowErrors] = useState<Record<string, string | undefined>>({});
+  const [scheduleProject, setScheduleProject] = useState<Project | null>(null);
 
   if (state !== prevState) {
     setPrevState(state);
@@ -161,6 +184,8 @@ export function ProjectsClient({ projects }: { projects: Project[] }) {
                 key={project.id}
                 project={project}
                 archived={false}
+                schedule={schedulesByProjectId[project.id] ?? null}
+                onOpenSchedule={() => setScheduleProject(project)}
                 rowError={rowErrors[project.id]}
                 setRowError={(error) =>
                   setRowErrors((prev) => ({ ...prev, [project.id]: error }))
@@ -182,6 +207,8 @@ export function ProjectsClient({ projects }: { projects: Project[] }) {
                 key={project.id}
                 project={project}
                 archived
+                schedule={schedulesByProjectId[project.id] ?? null}
+                onOpenSchedule={() => setScheduleProject(project)}
                 rowError={rowErrors[project.id]}
                 setRowError={(error) =>
                   setRowErrors((prev) => ({ ...prev, [project.id]: error }))
@@ -190,6 +217,14 @@ export function ProjectsClient({ projects }: { projects: Project[] }) {
             ))}
           </ul>
         </details>
+      )}
+
+      {scheduleProject && (
+        <ProjectScheduleModal
+          project={scheduleProject}
+          schedule={schedulesByProjectId[scheduleProject.id] ?? null}
+          onClose={() => setScheduleProject(null)}
+        />
       )}
     </div>
   );

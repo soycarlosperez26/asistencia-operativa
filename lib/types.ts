@@ -179,6 +179,27 @@ export interface ShiftCategorySchedule {
 }
 
 /**
+ * Horario propio de un proyecto — opcional, sin fila = el proyecto no
+ * tiene horario propio y el motor sigue resolviendo por categoría de turno
+ * del trabajador → horario global (ver lib/shiftCategories.ts). Con fila,
+ * este horario gana siempre sobre cualquiera de los otros dos, sin importar
+ * la categoría del trabajador que marque asistencia ahí.
+ */
+export interface ProjectSchedule {
+  id: string;
+  project_id: string;
+  weekday_start: string;
+  weekday_end: string;
+  weekday_lunch_start: string | null;
+  weekday_lunch_end: string | null;
+  /** null = este proyecto no tiene jornada propia de sábado. */
+  saturday_start: string | null;
+  saturday_end: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
  * Incapacidad real reportada de un trabajador (fechas + evidencia opcional)
  * — ver lib/payroll.ts para cómo reemplaza el cálculo global de
  * `incapacidad_percent` por uno basado en días reales.
@@ -218,6 +239,13 @@ export interface PayrollCorrection {
   festivo_override: boolean | null;
   /** Descuento fijo en pesos, independiente de payment_mode. */
   discount_amount: number;
+  /**
+   * Si `true`, este día no entra a la bolsa de compensación de horas del
+   * período (ni como falta ni como excedente) — se paga tal cual se
+   * clasifique, sin que otros días lo compensen ni lo absorban (ver
+   * lib/payroll.ts, computeHoursCompensation).
+   */
+  exclude_from_compensation: boolean;
   note: string | null;
   created_by: string | null;
   created_at: string;

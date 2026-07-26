@@ -74,6 +74,19 @@ export async function generatePayslipPdf(
     { label: "Incapacidades", devengado: row.incapacidad },
     { label: "Otros", devengado: 0 },
     { label: "Ajustes manuales", devengado: row.manualAdjustmentsTotal },
+    // Informativa: las horas extra de arriba (HED/HEN) ya vienen netas de
+    // compensación (ver lib/payroll.ts, computeHoursCompensation) — esta fila
+    // no suma al devengado, solo aclara cuántas horas se descontaron por
+    // compensación de jornada legal dentro del mismo período.
+    ...(row.hoursCompensation.compensatedHours > 0
+      ? [
+          {
+            label: "Horas compensadas (jornada legal)",
+            units: row.hoursCompensation.compensatedHours,
+            devengado: "-" as const,
+          },
+        ]
+      : []),
     ...(row.includePrimas
       ? [{ label: "Primas de servicios", devengado: row.primas }]
       : []),

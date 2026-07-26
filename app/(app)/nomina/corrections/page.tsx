@@ -1,19 +1,12 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentProfile } from "@/lib/supabase/profile";
-import type {
-  AttendanceRecordWithRelations,
-  PayrollCorrection,
-  ShiftCategorySchedule,
-  Worker,
-  WorkerShiftCategory,
-} from "@/lib/types";
-import { buildWorkedHoursReport, dateRangeBoundsISO } from "@/lib/reports";
-import { DEFAULT_LEGAL_PARAMETER_VALUES } from "@/lib/legalParameters";
-import { resolveWorkerDaySchedule } from "@/lib/shiftCategories";
+import type { Worker } from "@/lib/types";
 import { daysAgoBogotaISODate, todayBogotaISODate } from "@/lib/timezone";
 import { WorkerFilterField } from "@/app/(app)/reportes/WorkerFilterField";
+import type { HoursCompensationSummary } from "@/lib/payroll";
 import { CorrectionsClient, type CorrectionRowData } from "./CorrectionsClient";
+import { getWorkerCorrectionRows } from "./getWorkerRows";
 
 interface CorrectionsSearchParams {
   worker?: string;
@@ -47,93 +40,18 @@ export default async function PayrollCorrectionsPage({
 
   let rows: CorrectionRowData[] = [];
   let selectedWorkerLabel = "";
+  let compensationSummary: HoursCompensationSummary = {
+    deficitHours: 0,
+    extraHoursBeforeCompensation: 0,
+    compensatedHours: 0,
+    extraHoursAfterCompensation: 0,
+  };
 
   if (workerId) {
-    const { startISO, endISO } = dateRangeBoundsISO(from, to);
-    const payrollYear = Number(to.slice(0, 4));
-
-    const [
-      { data: records },
-      { data: legalParamsRow },
-      { data: shiftScheduleRows },
-      { data: corrections },
-      { data: worker },
-    ] = await Promise.all([
-      supabase
-        .from("attendance_records")
-        .select(
-          "id, worker_id, project_id, supervisor_id, type, recorded_at, gps_lat, gps_lng, gps_accuracy, observations, worker:workers(id, full_name, document_id), project:projects(id, name), supervisor:profiles(id, full_name)"
-        )
-        .eq("worker_id", workerId)
-        .gte("recorded_at", startISO)
-        .lte("recorded_at", endISO)
-        .order("recorded_at", { ascending: true }),
-      supabase
-        .from("legal_parameters")
-        .select("shift_start, shift_end, lunch_break_start, lunch_break_end, grace_minutes")
-        .eq("year", payrollYear)
-        .maybeSingle(),
-      supabase.from("shift_schedules").select("*").eq("year", payrollYear),
-      supabase
-        .from("payroll_corrections")
-        .select("*")
-        .eq("worker_id", workerId)
-        .gte("correction_date", from)
-        .lte("correction_date", to),
-      supabase
-        .from("workers")
-        .select("id, full_name, document_id, shift_category")
-        .eq("id", workerId)
-        .maybeSingle(),
-    ]);
-
-    const workerRow = worker as Pick<Worker, "id" | "full_name" | "document_id" | "shift_category"> | null;
-    const legalParams = legalParamsRow ?? DEFAULT_LEGAL_PARAMETER_VALUES;
-    const schedulesByCategory = new Map<WorkerShiftCategory, ShiftCategorySchedule>();
-    for (const schedule of (shiftScheduleRows as ShiftCategorySchedule[]) ?? []) {
-      schedulesByCategory.set(schedule.category, schedule);
-    }
-
-    const resolveDaySchedule = (date: Date) =>
-      resolveWorkerDaySchedule({
-        date,
-        category: workerRow?.shift_category ?? null,
-        schedulesByCategory,
-        legalParams,
-      });
-
-    const allRecords = (records as unknown as AttendanceRecordWithRelations[]) ?? [];
-    const sessions = buildWorkedHoursReport(allRecords, {
-      getShiftSchedule: (date) => resolveDaySchedule(date).shiftSchedule,
-      getDeadTimeWindows: (date) => resolveDaySchedule(date).deadTimeWindows,
-      getOrdinaryHours: (date) => resolveDaySchedule(date).ordinaryHours,
-    });
-
-    const correctionsByDate = new Map<string, PayrollCorrection>();
-    for (const correction of (corrections as PayrollCorrection[]) ?? []) {
-      correctionsByDate.set(correction.correction_date, correction);
-    }
-
-    rows = sessions
-      .filter((session) => session.hasCheckout)
-      .map((session) => {
-        const correction = correctionsByDate.get(session.date);
-        return {
-          date: session.date,
-          projectName: session.projectName,
-          hoursWorked: session.hoursWorked,
-          isHoliday: session.isHoliday,
-          correctionId: correction?.id ?? null,
-          hoursOverride: correction?.hours_override ?? null,
-          paymentMode: correction?.payment_mode ?? "auto",
-          flatRatePerHour: correction?.flat_rate_per_hour ?? null,
-          festivoOverride: correction?.festivo_override ?? null,
-          discountAmount: correction?.discount_amount ?? 0,
-          note: correction?.note ?? "",
-        };
-      });
-
-    selectedWorkerLabel = workerRow ? `${workerRow.full_name} (${workerRow.document_id})` : "";
+    const result = await getWorkerCorrectionRows(workerId, from, to);
+    rows = result.rows;
+    selectedWorkerLabel = result.workerLabel;
+    compensationSummary = result.compensationSummary;
   }
 
   return (
@@ -141,10 +59,10 @@ export default async function PayrollCorrectionsPage({
       <div>
         <h1 className="text-2xl font-bold text-neutral-900">Corrección de tiempos</h1>
         <p className="text-sm text-neutral-500">
-          Ajustes manuales por trabajador y día puntual — para acuerdos
-          especiales (pago a valor fijo por hora, sin horas extra, festivo
-          forzado o descuento) que no siguen las categorías automáticas de
-          nómina.
+          Revisá entrada, salida y valor de cada día trabajado, resolvé
+          conflictos de marcación (por ejemplo, un día sin salida marcada) y
+          marcá incapacidades puntuales con su soporte — todo desde la misma
+          tabla, por trabajador y rango de fechas.
         </p>
       </div>
 
@@ -187,7 +105,12 @@ export default async function PayrollCorrectionsPage({
       </form>
 
       {workerId ? (
-        <CorrectionsClient workerId={workerId} workerLabel={selectedWorkerLabel} rows={rows} />
+        <CorrectionsClient
+          workerId={workerId}
+          workerLabel={selectedWorkerLabel}
+          rows={rows}
+          compensationSummary={compensationSummary}
+        />
       ) : (
         <p className="rounded-2xl bg-white p-5 text-sm text-neutral-500 shadow-sm">
           Selecciona un trabajador y un rango de fechas para ver sus días y aplicar correcciones.

@@ -6,12 +6,18 @@ import type {
   LegalParameters,
   PayrollCorrection,
   Project,
+  ProjectSchedule,
   ShiftCategorySchedule,
   Worker,
   WorkerIncapacidad,
 } from "@/lib/types";
 import { dateRangeBoundsISO } from "@/lib/reports";
-import { buildPayrollReport, summarizePayroll, type PayrollByProject } from "@/lib/payroll";
+import {
+  buildPayrollReport,
+  summarizePayroll,
+  type PayrollByProject,
+  type WorkerPayrollRow,
+} from "@/lib/payroll";
 import { daysAgoBogotaISODate, todayBogotaISODate } from "@/lib/timezone";
 import { ControlClient } from "./ControlClient";
 
@@ -21,7 +27,9 @@ interface ControlSearchParams {
   project?: string;
   worker?: string;
   includePrimas?: string;
+  compensateHours?: string;
   page?: string;
+  searched?: string;
 }
 
 const PAGE_SIZE = 15;
@@ -48,146 +56,178 @@ export default async function ControlPage({
   const selectedProjectId = params.project || "all";
   const selectedWorkerId = params.worker || "";
   const includePrimas = params.includePrimas === "1";
-  const { startISO, endISO } = dateRangeBoundsISO(from, to);
-
-  // `to` ya es "YYYY-MM-DD" — se toma el año directo del string para la
-  // query de shift_schedules, igual que payrollYear más abajo.
-  const scheduleYear = Number(to.slice(0, 4));
-
-  const [
-    { data: parameters },
-    { data: workers },
-    { data: activeWorkers },
-    { data: projects },
-    { data: records },
-    { data: corrections },
-    { data: shiftScheduleRows },
-    { data: incapacidadRows },
-  ] = await Promise.all([
-    supabase
-      .from("legal_parameters")
-      .select(LEGAL_PARAMETERS_COLUMNS)
-      .order("year", { ascending: false }),
-    supabase
-      .from("workers")
-      .select(
-        "id, full_name, document_id, qr_token, active, created_at, monthly_salary, arl_risk_level, shift_category"
-      )
-      .order("full_name"),
-    supabase
-      .from("workers")
-      .select("id, full_name, document_id")
-      .eq("active", true)
-      .order("full_name"),
-    supabase.from("projects").select("id, name, active, created_at").order("name"),
-    supabase
-      .from("attendance_records")
-      .select(
-        "id, worker_id, project_id, supervisor_id, type, recorded_at, gps_lat, gps_lng, gps_accuracy, observations, worker:workers(id, full_name, document_id), project:projects(id, name), supervisor:profiles(id, full_name)"
-      )
-      .gte("recorded_at", startISO)
-      .lte("recorded_at", endISO)
-      .order("recorded_at", { ascending: true }),
-    supabase
-      .from("payroll_corrections")
-      .select("*")
-      .gte("correction_date", from)
-      .lte("correction_date", to),
-    supabase.from("shift_schedules").select("*").eq("year", scheduleYear),
-    supabase
-      .from("worker_incapacidades")
-      .select("*")
-      .lte("start_date", to)
-      .gte("end_date", from),
-  ]);
-
-  const parameterRows = (parameters as LegalParameters[]) ?? [];
-  const parametersByYear: Record<number, LegalParameters> = {};
-  for (const row of parameterRows) {
-    parametersByYear[row.year] = row;
-  }
+  const searched = params.searched === "1";
+  // Antes de la primera búsqueda (`searched` ausente) el checkbox no se pudo
+  // haber tocado todavía → default ON. Una vez que se buscó al menos una vez,
+  // un checkbox tildado manda "1"; uno destildado no manda nada (así son los
+  // checkboxes en HTML), así que su ausencia después de buscar sí significa
+  // "el admin lo destildó". (No se usa un hidden-input compañero con el mismo
+  // `name` para forzar un "0" explícito: Next.js expone valores repetidos de
+  // un mismo query param como array, no como el último string ganador, así
+  // que esa comparación `=== "1"` nunca daba `true`.)
+  const compensateHours = !searched || params.compensateHours === "1";
 
   // `to` ya es "YYYY-MM-DD" (elegido por el usuario o por defecto de hoy en
   // Bogotá) — se toma el año directo del string en vez de parsear un Date,
   // que interpretaría la hora como la del proceso y podía dar otro año.
   const payrollYear = Number(to.slice(0, 4));
-  const activeParams = parametersByYear[payrollYear];
 
-  const allRecords = (records as unknown as AttendanceRecordWithRelations[]) ?? [];
-  const correctionRows = (corrections as PayrollCorrection[]) ?? [];
-  const shiftScheduleRowsTyped = (shiftScheduleRows as ShiftCategorySchedule[]) ?? [];
-  const incapacidadRowsTyped = (incapacidadRows as WorkerIncapacidad[]) ?? [];
-  const workerRows = (workers as Worker[]) ?? [];
+  // Estas tres consultas son livianas y se necesitan siempre: el selector de
+  // proyecto/trabajador del formulario, y el año para decidir si mostrar el
+  // banner de "faltan parámetros". El resto (marcaciones, correcciones,
+  // incapacidades, cálculo de nómina) solo se ejecuta si el usuario ya pulsó
+  // "Calcular" — de lo contrario la pantalla de entrada solo tiene el filtro.
+  const [{ data: parameters }, { data: activeWorkers }, { data: projects }] =
+    await Promise.all([
+      supabase
+        .from("legal_parameters")
+        .select("id, year")
+        .eq("year", payrollYear)
+        .maybeSingle(),
+      supabase
+        .from("workers")
+        .select("id, full_name, document_id")
+        .eq("active", true)
+        .order("full_name"),
+      supabase.from("projects").select("id, name, active, created_at").order("name"),
+    ]);
 
-  const incapacidadFileUrlEntries = await Promise.all(
-    incapacidadRowsTyped
-      .filter((row) => row.file_path)
-      .map(async (row) => {
-        const { data: signed } = await supabase.storage
-          .from(INCAPACIDAD_STORAGE_BUCKET)
-          .createSignedUrl(row.file_path!, INCAPACIDAD_SIGNED_URL_TTL_SECONDS);
-        return [row.id, signed?.signedUrl ?? null] as const;
-      })
-  );
-  const incapacidadFileUrls: Record<string, string> = Object.fromEntries(
-    incapacidadFileUrlEntries.filter((entry): entry is [string, string] => entry[1] !== null)
-  );
+  const hasParamsForPeriod = !!parameters;
   const activeWorkerRows =
     (activeWorkers as Pick<Worker, "id" | "full_name" | "document_id">[]) ?? [];
   const projectRows = (projects as Project[]) ?? [];
 
-  const filteredRecords =
-    selectedProjectId === "all"
-      ? allRecords
-      : allRecords.filter((r) => r.project_id === selectedProjectId);
-
-  const allPayrollRows = activeParams
-    ? buildPayrollReport(filteredRecords, workerRows, activeParams, {
-        includePrimas,
-        corrections: correctionRows,
-        shiftSchedules: shiftScheduleRowsTyped,
-        incapacidades: incapacidadRowsTyped,
-        from,
-        to,
-      })
-    : [];
-
-  const payrollRowsFiltered = selectedWorkerId
-    ? allPayrollRows.filter((row) => row.workerId === selectedWorkerId)
-    : allPayrollRows;
-
-  const payrollSummary = summarizePayroll(payrollRowsFiltered);
-
-  const totalPayrollRows = payrollRowsFiltered.length;
-  const payrollTotalPages = Math.max(1, Math.ceil(totalPayrollRows / PAGE_SIZE));
-  const payrollPage = Math.min(
-    Math.max(1, Number(params.page) || 1),
-    payrollTotalPages
-  );
-  const payrollRows = payrollRowsFiltered.slice(
-    (payrollPage - 1) * PAGE_SIZE,
-    payrollPage * PAGE_SIZE
-  );
-
+  let payrollRows: WorkerPayrollRow[] = [];
+  let payrollSummary = summarizePayroll([]);
   const payrollByProject: PayrollByProject[] = [];
-  if (activeParams) {
-    for (const project of projectRows) {
-      const projectRecords = allRecords.filter((r) => r.project_id === project.id);
-      if (projectRecords.length === 0) continue;
-      const rows = buildPayrollReport(projectRecords, workerRows, activeParams, {
-        includePrimas,
-        corrections: correctionRows,
-        shiftSchedules: shiftScheduleRowsTyped,
-        incapacidades: incapacidadRowsTyped,
-        from,
-        to,
-      });
-      if (rows.length === 0) continue;
-      payrollByProject.push({
-        project,
-        rows,
-        summary: summarizePayroll(rows),
-      });
+  let payrollPage = 1;
+  let payrollTotalPages = 1;
+  let totalPayrollRows = 0;
+  let incapacidadFileUrls: Record<string, string> = {};
+
+  if (searched && hasParamsForPeriod) {
+    const { startISO, endISO } = dateRangeBoundsISO(from, to);
+    // `to` ya es "YYYY-MM-DD" — se toma el año directo del string para la
+    // query de shift_schedules, igual que payrollYear más arriba.
+    const scheduleYear = Number(to.slice(0, 4));
+
+    const [
+      { data: fullParameters },
+      { data: workers },
+      { data: records },
+      { data: corrections },
+      { data: shiftScheduleRows },
+      { data: incapacidadRows },
+      { data: projectScheduleRows },
+    ] = await Promise.all([
+      supabase
+        .from("legal_parameters")
+        .select(LEGAL_PARAMETERS_COLUMNS)
+        .eq("year", payrollYear)
+        .maybeSingle(),
+      supabase
+        .from("workers")
+        .select(
+          "id, full_name, document_id, qr_token, active, created_at, monthly_salary, arl_risk_level, shift_category"
+        )
+        .order("full_name"),
+      supabase
+        .from("attendance_records")
+        .select(
+          "id, worker_id, project_id, supervisor_id, type, recorded_at, gps_lat, gps_lng, gps_accuracy, observations, worker:workers(id, full_name, document_id), project:projects(id, name), supervisor:profiles(id, full_name)"
+        )
+        .gte("recorded_at", startISO)
+        .lte("recorded_at", endISO)
+        .order("recorded_at", { ascending: true }),
+      supabase
+        .from("payroll_corrections")
+        .select("*")
+        .gte("correction_date", from)
+        .lte("correction_date", to),
+      supabase.from("shift_schedules").select("*").eq("year", scheduleYear),
+      supabase
+        .from("worker_incapacidades")
+        .select("*")
+        .lte("start_date", to)
+        .gte("end_date", from),
+      supabase.from("project_schedules").select("*"),
+    ]);
+
+    const activeParams = fullParameters as LegalParameters | null;
+    const allRecords = (records as unknown as AttendanceRecordWithRelations[]) ?? [];
+    const correctionRows = (corrections as PayrollCorrection[]) ?? [];
+    const shiftScheduleRowsTyped = (shiftScheduleRows as ShiftCategorySchedule[]) ?? [];
+    const incapacidadRowsTyped = (incapacidadRows as WorkerIncapacidad[]) ?? [];
+    const projectScheduleRowsTyped = (projectScheduleRows as ProjectSchedule[]) ?? [];
+    const workerRows = (workers as Worker[]) ?? [];
+
+    const incapacidadFileUrlEntries = await Promise.all(
+      incapacidadRowsTyped
+        .filter((row) => row.file_path)
+        .map(async (row) => {
+          const { data: signed } = await supabase.storage
+            .from(INCAPACIDAD_STORAGE_BUCKET)
+            .createSignedUrl(row.file_path!, INCAPACIDAD_SIGNED_URL_TTL_SECONDS);
+          return [row.id, signed?.signedUrl ?? null] as const;
+        })
+    );
+    incapacidadFileUrls = Object.fromEntries(
+      incapacidadFileUrlEntries.filter((entry): entry is [string, string] => entry[1] !== null)
+    );
+
+    const filteredRecords =
+      selectedProjectId === "all"
+        ? allRecords
+        : allRecords.filter((r) => r.project_id === selectedProjectId);
+
+    const allPayrollRows = activeParams
+      ? buildPayrollReport(filteredRecords, workerRows, activeParams, {
+          includePrimas,
+          corrections: correctionRows,
+          shiftSchedules: shiftScheduleRowsTyped,
+          projectSchedules: projectScheduleRowsTyped,
+          incapacidades: incapacidadRowsTyped,
+          compensateHours,
+          from,
+          to,
+        })
+      : [];
+
+    const payrollRowsFiltered = selectedWorkerId
+      ? allPayrollRows.filter((row) => row.workerId === selectedWorkerId)
+      : allPayrollRows;
+
+    payrollSummary = summarizePayroll(payrollRowsFiltered);
+
+    totalPayrollRows = payrollRowsFiltered.length;
+    payrollTotalPages = Math.max(1, Math.ceil(totalPayrollRows / PAGE_SIZE));
+    payrollPage = Math.min(Math.max(1, Number(params.page) || 1), payrollTotalPages);
+    payrollRows = payrollRowsFiltered.slice(
+      (payrollPage - 1) * PAGE_SIZE,
+      payrollPage * PAGE_SIZE
+    );
+
+    if (activeParams) {
+      for (const project of projectRows) {
+        const projectRecords = allRecords.filter((r) => r.project_id === project.id);
+        if (projectRecords.length === 0) continue;
+        const rows = buildPayrollReport(projectRecords, workerRows, activeParams, {
+          includePrimas,
+          corrections: correctionRows,
+          shiftSchedules: shiftScheduleRowsTyped,
+          projectSchedules: projectScheduleRowsTyped,
+          incapacidades: incapacidadRowsTyped,
+          compensateHours,
+          from,
+          to,
+        });
+        if (rows.length === 0) continue;
+        payrollByProject.push({
+          project,
+          rows,
+          summary: summarizePayroll(rows),
+        });
+      }
     }
   }
 
@@ -198,13 +238,15 @@ export default async function ControlPage({
       projects={projectRows}
       selectedProjectId={selectedProjectId}
       payrollYear={payrollYear}
+      searched={searched}
       payrollRows={payrollRows}
       payrollSummary={payrollSummary}
       payrollByProject={payrollByProject}
-      hasParamsForPeriod={!!activeParams}
+      hasParamsForPeriod={hasParamsForPeriod}
       activeWorkers={activeWorkerRows}
       selectedWorkerId={selectedWorkerId}
       includePrimas={includePrimas}
+      compensateHours={compensateHours}
       payrollPage={payrollPage}
       payrollTotalPages={payrollTotalPages}
       totalPayrollRows={totalPayrollRows}

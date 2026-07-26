@@ -3,12 +3,18 @@ import type {
   LegalParameters,
   PayrollCorrection,
   Project,
+  ProjectSchedule,
   ShiftCategorySchedule,
   Worker,
   WorkerIncapacidad,
   WorkerShiftCategory,
 } from "@/lib/types";
-import { buildWorkedHoursReport, nightMinutesBetween } from "@/lib/reports";
+import {
+  buildWorkedHoursReport,
+  deadTimeMinutesBetween,
+  nightMinutesBetween,
+  type DeadTimeWindow,
+} from "@/lib/reports";
 import { isFestivo, paidRestDaysInRange } from "@/lib/colombianHolidays";
 import { arlPercentForLevel } from "@/lib/legalParameters";
 import { resolveWorkerDaySchedule } from "@/lib/shiftCategories";
@@ -25,6 +31,9 @@ import { resolveWorkerDaySchedule } from "@/lib/shiftCategories";
  * - Jornada ordinaria: por defecto 8 horas por sesión, o el horario oficial
  *   de la categoría de turno del trabajador si tiene una asignada (ver
  *   lib/shiftCategories.ts, vigente desde 2026-07-15); el resto es hora extra.
+ *   Si el proyecto donde marcó tiene horario propio (`options.projectSchedules`),
+ *   ese horario gana siempre sobre la categoría de turno y sobre el horario
+ *   global (confirmado con el cliente 2026-07-25).
  * - Festivo = domingo o festivo colombiano (lib/colombianHolidays.ts),
  *   tomando la fecha de la marcación de ENTRADA como referencia del día.
  * - "RN dominical" (columna T de HORAS EXTRAS, factor holiday_night_surcharge_factor)
@@ -34,6 +43,11 @@ import { resolveWorkerDaySchedule } from "@/lib/shiftCategories";
  *   abierta en logic.spec.md sección 9). Incapacidades sí, a partir de
  *   `options.incapacidades` (días reales reportados, ver más abajo) — ya no
  *   es el `incapacidad_percent` global aplicado a todo el período.
+ * - Compensación de horas (2026-07-25, confirmado con el cliente): un día con
+ *   menos horas que la jornada ordinaria se compensa con el excedente de otro
+ *   día del MISMO período liquidado (no por semana calendario) antes de pagar
+ *   HED/HEN — ver `computeHoursCompensation`. Solo aplica a jornadas no
+ *   festivas; un festivo con más o menos horas no entra a esta bolsa.
  */
 
 const MONTH_HOURS_BASE = 240;
@@ -76,45 +90,156 @@ function emptyBuckets(): HourBuckets {
   return { hed: 0, hen: 0, rn: 0, hfd: 0, hfn: 0, hefd: 0, hefn: 0 };
 }
 
-/** Clasifica una sesión (entrada→salida) en las 7 categorías auto-calculables. */
+/**
+ * Avanza desde `start` hasta acumular `netMinutesTarget` minutos NETOS (fuera
+ * de `deadTimeWindows`, ej. almuerzo), sin pasar de `hardEnd`. Se resuelve
+ * por punto fijo porque el tiempo muerto que cae antes del límite corre el
+ * límite hacia adelante, lo que puede incluir aún más tiempo muerto (ej. si
+ * el objetivo neto cae justo antes del almuerzo, el límite real cae
+ * después de él, no en medio).
+ */
+function advanceByNetMinutes(
+  start: Date,
+  netMinutesTarget: number,
+  deadTimeWindows: DeadTimeWindow[],
+  hardEnd: Date
+): Date {
+  if (netMinutesTarget <= 0) return start;
+
+  let candidateMs = start.getTime() + netMinutesTarget * 60_000;
+  for (let i = 0; i < 5; i++) {
+    if (candidateMs >= hardEnd.getTime()) return hardEnd;
+    const deadMinutes = deadTimeMinutesBetween(start, new Date(candidateMs), deadTimeWindows);
+    const nextMs = start.getTime() + netMinutesTarget * 60_000 + deadMinutes * 60_000;
+    if (Math.abs(nextMs - candidateMs) < 1_000) {
+      candidateMs = nextMs;
+      break;
+    }
+    candidateMs = nextMs;
+  }
+  return new Date(Math.min(candidateMs, hardEnd.getTime()));
+}
+
+/** Resultado de clasificar una sesión, antes de sumarlo a ningún bucket — ver `classifySession`. */
+interface SessionClassification {
+  festivo: boolean;
+  ordinaryDayHours: number;
+  ordinaryNightHours: number;
+  extraDayHours: number;
+  extraNightHours: number;
+  /** Horas netas totales de la sesión (ordinarias + extra), después de descontar tiempo muerto — usado para la compensación de horas del período (ver computeHoursCompensation). */
+  netHours: number;
+}
+
+/**
+ * Clasifica una sesión (entrada→salida) en las 7 categorías
+ * auto-calculables, sin mutar nada — quien la llama decide qué hacer con el
+ * resultado (sumarlo a un `HourBuckets` con `addClassificationToBuckets`,
+ * y/o usarlo para la bolsa de compensación de horas del período).
+ * `ordinaryHours` ya viene NETO de tiempo muerto (ver computeOrdinaryHours
+ * en lib/shiftCategories.ts), así que acá también hay que descontar
+ * `deadTimeWindows` (el almuerzo) del tramo antes de comparar — si no, el
+ * almuerzo se contaría como hora extra.
+ */
 function classifySession(
   entradaAt: string,
   salidaAt: string,
-  buckets: HourBuckets,
   ordinaryHours: number,
+  deadTimeWindows: DeadTimeWindow[],
   festivoOverride?: boolean
-) {
+): SessionClassification | null {
   const entrada = new Date(entradaAt);
   const salida = new Date(salidaAt);
-  if (salida <= entrada) return;
+  if (salida <= entrada) return null;
 
-  const ordinaryEndMs = Math.min(
-    salida.getTime(),
-    entrada.getTime() + ordinaryHours * 3_600_000
-  );
-  const ordinaryEnd = new Date(ordinaryEndMs);
-
-  const ordinaryMinutesTotal = (ordinaryEnd.getTime() - entrada.getTime()) / 60_000;
+  const ordinaryEnd = advanceByNetMinutes(entrada, ordinaryHours * 60, deadTimeWindows, salida);
+  const ordinaryDeadMinutes = deadTimeMinutesBetween(entrada, ordinaryEnd, deadTimeWindows);
+  const ordinaryMinutesTotal = (ordinaryEnd.getTime() - entrada.getTime()) / 60_000 - ordinaryDeadMinutes;
   const ordinaryNightHours = nightMinutesBetween(entrada, ordinaryEnd) / 60;
   const ordinaryDayHours = ordinaryMinutesTotal / 60 - ordinaryNightHours;
 
-  const extraMinutesTotal = Math.max(0, (salida.getTime() - ordinaryEnd.getTime()) / 60_000);
+  const extraDeadMinutes = deadTimeMinutesBetween(ordinaryEnd, salida, deadTimeWindows);
+  const extraMinutesTotal = Math.max(
+    0,
+    (salida.getTime() - ordinaryEnd.getTime()) / 60_000 - extraDeadMinutes
+  );
   const extraNightHours =
     extraMinutesTotal > 0 ? nightMinutesBetween(ordinaryEnd, salida) / 60 : 0;
   const extraDayHours = extraMinutesTotal / 60 - extraNightHours;
 
   const festivo = festivoOverride ?? isFestivo(entrada);
 
-  if (festivo) {
-    buckets.hfd += ordinaryDayHours;
-    buckets.hfn += ordinaryNightHours;
-    buckets.hefd += extraDayHours;
-    buckets.hefn += extraNightHours;
+  return {
+    festivo,
+    ordinaryDayHours,
+    ordinaryNightHours,
+    extraDayHours,
+    extraNightHours,
+    netHours: ordinaryMinutesTotal / 60 + extraMinutesTotal / 60,
+  };
+}
+
+function addClassificationToBuckets(buckets: HourBuckets, c: SessionClassification) {
+  if (c.festivo) {
+    buckets.hfd += c.ordinaryDayHours;
+    buckets.hfn += c.ordinaryNightHours;
+    buckets.hefd += c.extraDayHours;
+    buckets.hefn += c.extraNightHours;
   } else {
-    buckets.rn += ordinaryNightHours;
-    buckets.hed += extraDayHours;
-    buckets.hen += extraNightHours;
+    buckets.rn += c.ordinaryNightHours;
+    buckets.hed += c.extraDayHours;
+    buckets.hen += c.extraNightHours;
   }
+}
+
+export interface HoursCompensationSummary {
+  /** Horas faltantes del período (jornadas no festivas, no excluidas, con menos horas que la ordinaria del día). */
+  deficitHours: number;
+  /** HED + HEN acumulados de jornadas no festivas ni excluidas, antes de compensar. */
+  extraHoursBeforeCompensation: number;
+  /** Horas efectivamente compensadas — min(déficit, excedente), nunca más de lo que hay de cada lado. */
+  compensatedHours: number;
+  /** HED + HEN que realmente se pagan después de compensar. */
+  extraHoursAfterCompensation: number;
+}
+
+/**
+ * Compensa horas faltantes de unos días con el excedente de otros dentro de
+ * TODO el período liquidado (confirmado con el cliente 2026-07-25: no es por
+ * semana calendario). Ej.: lunes trabajó 9h de 8 ordinarias (+1h) y martes
+ * trabajó 7h de 8 (-1h) → esa 1h extra del lunes compensa la faltante del
+ * martes, así que no se paga como hora extra. Se compensa primero el
+ * excedente diurno, luego el nocturno — el déficit no distingue entre día y
+ * noche, solo el total de horas. Solo participan de esta bolsa las jornadas
+ * no festivas y sin `exclude_from_compensation` (ver lib/payroll.ts,
+ * buildPayrollReport) — un recargo festivo no depende del total semanal, y un
+ * día excluido a mano no debe ni compensar ni ser compensado.
+ */
+export function computeHoursCompensation(
+  deficitHours: number,
+  compensableExtraDayHours: number,
+  compensableExtraNightHours: number
+): HoursCompensationSummary & { dayReduction: number; nightReduction: number } {
+  const extraHoursBeforeCompensation = round2(
+    Math.max(0, compensableExtraDayHours) + Math.max(0, compensableExtraNightHours)
+  );
+  const compensatedHours = round2(
+    Math.min(Math.max(0, deficitHours), extraHoursBeforeCompensation)
+  );
+
+  const dayReduction = round2(Math.min(Math.max(0, compensableExtraDayHours), compensatedHours));
+  const nightReduction = round2(
+    Math.min(Math.max(0, compensableExtraNightHours), round2(compensatedHours - dayReduction))
+  );
+
+  return {
+    deficitHours: round2(deficitHours),
+    extraHoursBeforeCompensation,
+    compensatedHours,
+    extraHoursAfterCompensation: round2(extraHoursBeforeCompensation - compensatedHours),
+    dayReduction,
+    nightReduction,
+  };
 }
 
 export interface PayrollCategory {
@@ -183,6 +308,8 @@ export interface WorkerPayrollRow {
   manualDiscountsTotal: number;
   /** Correcciones manuales aplicadas en el período, para trazabilidad en UI/PDF/Excel. */
   correctionsApplied: { date: string; note: string | null }[];
+  /** Compensación de horas faltantes/extra dentro del período (ver computeHoursCompensation). */
+  hoursCompensation: HoursCompensationSummary;
 }
 
 function buildCategories(buckets: HourBuckets, salary: number, params: LegalParameters): PayrollCategory[] {
@@ -271,14 +398,19 @@ export function buildPayrollReport(
     corrections?: PayrollCorrection[];
     /** Horario oficial por categoría de turno del año (ver lib/shiftCategories.ts). */
     shiftSchedules?: ShiftCategorySchedule[];
+    /** Horario propio por proyecto — gana sobre categoría de turno y horario global (ver lib/shiftCategories.ts). */
+    projectSchedules?: ProjectSchedule[];
     /** Rango del período consultado (yyyy-mm-dd) — necesario para la Parte A (domingo/festivo-lunes siempre pagados) y para recortar incapacidades. */
     from?: string;
     to?: string;
     /** Incapacidades reales reportadas que se solapan con el período (ver worker_incapacidades). */
     incapacidades?: WorkerIncapacidad[];
+    /** Compensa horas faltantes con horas extra dentro del período (ver computeHoursCompensation). Default `true`. */
+    compensateHours?: boolean;
   }
 ): WorkerPayrollRow[] {
   const includePrimas = options?.includePrimas ?? false;
+  const compensateHours = options?.compensateHours ?? true;
 
   const categoryByWorker = new Map<string, WorkerShiftCategory | null>();
   for (const worker of workers) {
@@ -288,18 +420,27 @@ export function buildPayrollReport(
   for (const schedule of options?.shiftSchedules ?? []) {
     schedulesByCategory.set(schedule.category, schedule);
   }
-  const resolveDaySchedule = (date: Date, workerId: string) =>
+  const schedulesByProject = new Map<string, ProjectSchedule>();
+  for (const schedule of options?.projectSchedules ?? []) {
+    schedulesByProject.set(schedule.project_id, schedule);
+  }
+  const resolveDaySchedule = (date: Date, workerId: string, projectId?: string) =>
     resolveWorkerDaySchedule({
       date,
       category: categoryByWorker.get(workerId) ?? null,
       schedulesByCategory,
       legalParams,
+      projectId,
+      schedulesByProject,
     });
 
   const sessions = buildWorkedHoursReport(records, {
-    getShiftSchedule: (date, workerId) => resolveDaySchedule(date, workerId).shiftSchedule,
-    getDeadTimeWindows: (date, workerId) => resolveDaySchedule(date, workerId).deadTimeWindows,
-    getOrdinaryHours: (date, workerId) => resolveDaySchedule(date, workerId).ordinaryHours,
+    getShiftSchedule: (date, workerId, projectId) =>
+      resolveDaySchedule(date, workerId, projectId).shiftSchedule,
+    getDeadTimeWindows: (date, workerId, projectId) =>
+      resolveDaySchedule(date, workerId, projectId).deadTimeWindows,
+    getOrdinaryHours: (date, workerId, projectId) =>
+      resolveDaySchedule(date, workerId, projectId).ordinaryHours,
   });
 
   const correctionsByWorkerDate = new Map<string, PayrollCorrection>();
@@ -339,6 +480,12 @@ export function buildPayrollReport(
   const manualAdjustmentsByWorker = new Map<string, number>();
   const manualDiscountsByWorker = new Map<string, number>();
   const correctionsAppliedByWorker = new Map<string, { date: string; note: string | null }[]>();
+  // Bolsa de compensación de horas del período (ver computeHoursCompensation)
+  // — solo jornadas no festivas y sin `exclude_from_compensation` entran acá,
+  // aunque sí se suman igual a `bucketsByWorker` (se pagan completas si no se
+  // compensan con nada).
+  const deficitByWorker = new Map<string, number>();
+  const compensableExtraByWorker = new Map<string, { day: number; night: number }>();
 
   for (const session of sessions) {
     const days = daysByWorker.get(session.workerId) ?? new Set<string>();
@@ -349,13 +496,24 @@ export function buildPayrollReport(
     projects.add(session.projectName);
     projectsByWorker.set(session.workerId, projects);
 
-    if (!session.hasCheckout || !session.salidaAt) continue;
-
     const correction = correctionsByWorkerDate.get(`${session.workerId}|${session.date}`);
-    const ordinaryHours = resolveDaySchedule(new Date(session.entradaAt), session.workerId).ordinaryHours;
+
+    // Sin `hours_override`, un día sin marcación de salida no se puede
+    // clasificar (no sabemos cuánto trabajó) y se deja fuera del cálculo. Con
+    // `hours_override` el admin puede "rescatar" ese día desde Corrección de
+    // tiempos definiendo manualmente cuántas horas se pagan, aun si el
+    // trabajador nunca marcó la salida (conflicto típico a resolver ahí).
+    if ((!session.hasCheckout || !session.salidaAt) && correction?.hours_override == null) continue;
+
+    const daySchedule = resolveDaySchedule(
+      new Date(session.entradaAt),
+      session.workerId,
+      session.projectId
+    );
+    const ordinaryHours = daySchedule.ordinaryHours;
 
     const entradaAt = session.entradaAt;
-    let salidaAt = session.salidaAt;
+    let salidaAt = session.salidaAt ?? entradaAt;
 
     // `hours_override` manda primero: redefine cuántas horas se pagan ese
     // día, tanto si el modo de pago sigue siendo "auto" (solo corrige un
@@ -365,6 +523,13 @@ export function buildPayrollReport(
         new Date(entradaAt).getTime() + correction.hours_override * 3_600_000
       ).toISOString();
     }
+
+    // `hours_override` ya representa las horas NETAS a pagar (el admin las
+    // define directamente) — no hay que volver a descontarle el almuerzo. Sin
+    // override, el tramo es la marcación cruda y sí hay que descontarlo antes
+    // de clasificar (ver classifySession).
+    const effectiveDeadTimeWindows =
+      correction?.hours_override != null ? [] : daySchedule.deadTimeWindows;
 
     if (correction?.payment_mode === "flat_rate") {
       const hours =
@@ -377,14 +542,42 @@ export function buildPayrollReport(
       );
     } else {
       if (correction?.payment_mode === "sin_extras") {
-        const cappedMs = new Date(entradaAt).getTime() + ordinaryHours * 3_600_000;
-        if (new Date(salidaAt).getTime() > cappedMs) {
-          salidaAt = new Date(cappedMs).toISOString();
+        const cap = advanceByNetMinutes(
+          new Date(entradaAt),
+          ordinaryHours * 60,
+          effectiveDeadTimeWindows,
+          new Date(salidaAt)
+        );
+        if (new Date(salidaAt).getTime() > cap.getTime()) {
+          salidaAt = cap.toISOString();
         }
       }
       const buckets = bucketsByWorker.get(session.workerId) ?? emptyBuckets();
-      classifySession(entradaAt, salidaAt, buckets, ordinaryHours, correction?.festivo_override ?? undefined);
-      bucketsByWorker.set(session.workerId, buckets);
+      const classification = classifySession(
+        entradaAt,
+        salidaAt,
+        ordinaryHours,
+        effectiveDeadTimeWindows,
+        correction?.festivo_override ?? undefined
+      );
+      if (classification) {
+        addClassificationToBuckets(buckets, classification);
+        bucketsByWorker.set(session.workerId, buckets);
+
+        if (compensateHours && !classification.festivo && !correction?.exclude_from_compensation) {
+          const deficit = Math.max(0, ordinaryHours - classification.netHours);
+          if (deficit > 0) {
+            deficitByWorker.set(
+              session.workerId,
+              (deficitByWorker.get(session.workerId) ?? 0) + deficit
+            );
+          }
+          const compensable = compensableExtraByWorker.get(session.workerId) ?? { day: 0, night: 0 };
+          compensable.day += classification.extraDayHours;
+          compensable.night += classification.extraNightHours;
+          compensableExtraByWorker.set(session.workerId, compensable);
+        }
+      }
     }
 
     if (correction && correction.discount_amount) {
@@ -427,6 +620,18 @@ export function buildPayrollReport(
     const buckets = bucketsByWorker.get(worker.id) ?? emptyBuckets();
     const missingSalary = worker.monthly_salary == null;
     const salary = worker.monthly_salary ?? 0;
+
+    // Compensa horas faltantes de unos días con el excedente de otros dentro
+    // de todo el período (ver computeHoursCompensation) — reduce HED/HEN
+    // antes de calcular su valor en pesos, sin tocar RN/HFD/HFN/HEFD/HEFN.
+    const compensable = compensableExtraByWorker.get(worker.id) ?? { day: 0, night: 0 };
+    const hoursCompensation = computeHoursCompensation(
+      deficitByWorker.get(worker.id) ?? 0,
+      compensable.day,
+      compensable.night
+    );
+    buckets.hed = round2(buckets.hed - hoursCompensation.dayReduction);
+    buckets.hen = round2(buckets.hen - hoursCompensation.nightReduction);
 
     const categories = buildCategories(buckets, salary, legalParams);
     const extrasTotal = round2(categories.reduce((sum, c) => sum + c.value, 0));
@@ -526,10 +731,113 @@ export function buildPayrollReport(
       manualAdjustmentsTotal,
       manualDiscountsTotal,
       correctionsApplied,
+      hoursCompensation,
     });
   }
 
   return rows.sort((a, b) => a.workerName.localeCompare(b.workerName));
+}
+
+export interface DayPayrollBreakdown {
+  /** Horas efectivas del día, netas de almuerzo (después de `hours_override`/`sin_extras` si aplica). */
+  hoursWorked: number;
+  /** Valor de la hora ordinaria de este trabajador (salario / 240), constante por trabajador. */
+  hourlyRate: number;
+  /** Básico diario prorrateado (salario / 30) — no depende de las horas trabajadas. */
+  basico: number;
+  /** Valor de las horas extra/recargos clasificados del día, o del ajuste manual si el modo de pago es "flat_rate". */
+  extras: number;
+  /** `basico` + `extras` + transporte + almuerzo del día. No descuenta `discount_amount`. */
+  dailyValue: number;
+}
+
+/**
+ * Liquidación de un solo día para un trabajador — usado en la tabla de
+ * Corrección de tiempos para que el admin vea el impacto real en pesos de
+ * cada marcación/corrección antes de guardar. Replica la misma rama de
+ * corrección (auto/flat_rate/sin_extras) que `buildPayrollReport` aplica por
+ * sesión — ver ese bucle si se ajusta esta lógica, para no divergir.
+ */
+export function computeDayPayroll(
+  entradaAt: string,
+  salidaAt: string | null,
+  ordinaryHours: number,
+  deadTimeWindows: DeadTimeWindow[],
+  salary: number,
+  legalParams: LegalParameters,
+  correction: PayrollCorrection | undefined
+): DayPayrollBreakdown {
+  const hourlyRate = round2(salary / MONTH_HOURS_BASE);
+  const basicoDiario = round2(salary / 30);
+  const transportEligible =
+    salary > 0 && salary <= legalParams.minimum_wage * TRANSPORT_ALLOWANCE_SALARY_CAP_MULTIPLIER;
+  const transporteDiario = transportEligible ? round2(legalParams.transport_allowance / 30) : 0;
+  const almuerzoDiario = round2(legalParams.lunch_subsidy_per_day);
+
+  let effectiveSalidaAt = salidaAt;
+  if (correction?.hours_override != null) {
+    effectiveSalidaAt = new Date(
+      new Date(entradaAt).getTime() + correction.hours_override * 3_600_000
+    ).toISOString();
+  }
+  // `hours_override` ya representa horas NETAS — no se le vuelve a descontar
+  // el almuerzo (ver mismo criterio en buildPayrollReport).
+  const effectiveDeadTimeWindows = correction?.hours_override != null ? [] : deadTimeWindows;
+
+  if (!effectiveSalidaAt) {
+    return { hoursWorked: 0, hourlyRate, basico: basicoDiario, extras: 0, dailyValue: round2(basicoDiario + transporteDiario + almuerzoDiario) };
+  }
+
+  if (correction?.payment_mode === "flat_rate") {
+    const hours =
+      correction.hours_override ??
+      (new Date(effectiveSalidaAt).getTime() - new Date(entradaAt).getTime()) / 3_600_000 -
+        deadTimeMinutesBetween(new Date(entradaAt), new Date(effectiveSalidaAt), effectiveDeadTimeWindows) / 60;
+    const manualAdjustment = hours * (correction.flat_rate_per_hour ?? 0);
+    return {
+      hoursWorked: round2(hours),
+      hourlyRate,
+      basico: basicoDiario,
+      extras: round2(manualAdjustment),
+      dailyValue: round2(basicoDiario + transporteDiario + almuerzoDiario + manualAdjustment),
+    };
+  }
+
+  if (correction?.payment_mode === "sin_extras") {
+    const cap = advanceByNetMinutes(
+      new Date(entradaAt),
+      ordinaryHours * 60,
+      effectiveDeadTimeWindows,
+      new Date(effectiveSalidaAt)
+    );
+    if (new Date(effectiveSalidaAt).getTime() > cap.getTime()) {
+      effectiveSalidaAt = cap.toISOString();
+    }
+  }
+
+  const buckets = emptyBuckets();
+  const classification = classifySession(
+    entradaAt,
+    effectiveSalidaAt,
+    ordinaryHours,
+    effectiveDeadTimeWindows,
+    correction?.festivo_override ?? undefined
+  );
+  if (classification) addClassificationToBuckets(buckets, classification);
+  const categories = buildCategories(buckets, salary, legalParams);
+  const extrasValue = round2(categories.reduce((sum, c) => sum + c.value, 0));
+  const rawHours = (new Date(effectiveSalidaAt).getTime() - new Date(entradaAt).getTime()) / 3_600_000;
+  const deadHours =
+    deadTimeMinutesBetween(new Date(entradaAt), new Date(effectiveSalidaAt), effectiveDeadTimeWindows) / 60;
+  const hoursWorked = round2(Math.max(0, rawHours - deadHours));
+
+  return {
+    hoursWorked,
+    hourlyRate,
+    basico: basicoDiario,
+    extras: extrasValue,
+    dailyValue: round2(basicoDiario + transporteDiario + almuerzoDiario + extrasValue),
+  };
 }
 
 export interface PayrollSummary {

@@ -27,6 +27,7 @@ export interface PayrollCorrectionInput {
   flatRatePerHour: number | null;
   festivoOverride: boolean | null;
   discountAmount: number;
+  excludeFromCompensation: boolean;
   note: string;
 }
 
@@ -75,6 +76,7 @@ export async function upsertPayrollCorrection(
       // que el dato guardado no sugiera un comportamiento que no ocurre.
       festivo_override: input.paymentMode === "flat_rate" ? null : input.festivoOverride,
       discount_amount: input.discountAmount,
+      exclude_from_compensation: input.excludeFromCompensation,
       note: input.note.trim() || null,
       created_by: profile.id,
       updated_at: new Date().toISOString(),

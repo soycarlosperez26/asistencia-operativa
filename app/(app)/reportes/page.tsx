@@ -11,11 +11,18 @@ import {
 } from "@/lib/reports";
 import { DEFAULT_LEGAL_PARAMETER_VALUES } from "@/lib/legalParameters";
 import { resolveWorkerDaySchedule, type LegacyScheduleParams } from "@/lib/shiftCategories";
-import type { AttendanceRecordWithRelations, ShiftCategorySchedule, Worker, WorkerShiftCategory } from "@/lib/types";
+import type {
+  AttendanceRecordWithRelations,
+  ProjectSchedule,
+  ShiftCategorySchedule,
+  Worker,
+  WorkerShiftCategory,
+} from "@/lib/types";
 import { toBogotaWallClock, todayBogotaISODate } from "@/lib/timezone";
 import { Pagination } from "@/components/Pagination";
 import { ExportExcelButton } from "./ExportExcelButton";
 import { WorkerFilterField } from "./WorkerFilterField";
+import { CloseAttendanceButton } from "./CloseAttendanceButton";
 
 interface ReportesSearchParams {
   from?: string;
@@ -24,6 +31,12 @@ interface ReportesSearchParams {
   sort?: string;
   dir?: string;
   page?: string;
+  missingOnly?: string;
+}
+
+function formatHourMinute(time: { hour: number; minute: number } | null): string {
+  if (!time) return "";
+  return `${String(time.hour).padStart(2, "0")}:${String(time.minute).padStart(2, "0")}`;
 }
 
 type SortField = "worker" | "date" | "hours";
@@ -60,6 +73,7 @@ export default async function ReportesPage({
   const from = params.from || today;
   const to = params.to || today;
   const workerId = params.worker || undefined;
+  const missingOnly = params.missingOnly === "1";
 
   const { data: workers } = await supabase
     .from("workers")
@@ -86,6 +100,7 @@ export default async function ReportesPage({
     .select("year, lunch_break_start, lunch_break_end, shift_start, shift_end, grace_minutes");
 
   const { data: shiftScheduleRows } = await supabase.from("shift_schedules").select("*");
+  const { data: projectScheduleRows } = await supabase.from("project_schedules").select("*");
 
   const legalParamsByYear = new Map<number, LegacyScheduleParams>(
     (legalParamsRows ?? []).map((row) => [row.year, row])
@@ -98,6 +113,11 @@ export default async function ReportesPage({
     schedulesByCategoryByYear.set(schedule.year, byCategory);
   }
 
+  const schedulesByProject = new Map<string, ProjectSchedule>();
+  for (const schedule of (projectScheduleRows as ProjectSchedule[]) ?? []) {
+    schedulesByProject.set(schedule.project_id, schedule);
+  }
+
   const categoryByWorker = new Map<string, WorkerShiftCategory | null>(
     ((workers as Pick<Worker, "id" | "shift_category">[]) ?? []).map((w) => [
       w.id,
@@ -105,29 +125,36 @@ export default async function ReportesPage({
     ])
   );
 
-  function resolveForDate(date: Date, workerId: string) {
+  function resolveForDate(date: Date, workerId: string, projectId?: string) {
     const year = toBogotaWallClock(date).getUTCFullYear();
     return resolveWorkerDaySchedule({
       date,
       category: categoryByWorker.get(workerId) ?? null,
       schedulesByCategory: schedulesByCategoryByYear.get(year) ?? new Map(),
       legalParams: legalParamsByYear.get(year) ?? DEFAULT_LEGAL_PARAMETER_VALUES,
+      projectId,
+      schedulesByProject,
     });
   }
 
   const rows = buildWorkedHoursReport(
     (records as unknown as AttendanceRecordWithRelations[]) ?? [],
     {
-      getDeadTimeWindows: (date, workerId) => resolveForDate(date, workerId).deadTimeWindows,
-      getShiftSchedule: (date, workerId) => resolveForDate(date, workerId).shiftSchedule,
-      getOrdinaryHours: (date, workerId) => resolveForDate(date, workerId).ordinaryHours,
+      getDeadTimeWindows: (date, workerId, projectId) =>
+        resolveForDate(date, workerId, projectId).deadTimeWindows,
+      getShiftSchedule: (date, workerId, projectId) =>
+        resolveForDate(date, workerId, projectId).shiftSchedule,
+      getOrdinaryHours: (date, workerId, projectId) =>
+        resolveForDate(date, workerId, projectId).ordinaryHours,
     }
   );
+
+  const filteredRows = missingOnly ? rows.filter((row) => !row.hasCheckout) : rows;
 
   const sortField: SortField =
     params.sort === "date" || params.sort === "hours" ? params.sort : "worker";
   const sortDir: "asc" | "desc" = params.dir === "desc" ? "desc" : "asc";
-  const sortedRows = sortRows(rows, sortField, sortDir);
+  const sortedRows = sortRows(filteredRows, sortField, sortDir);
 
   const totalRows = sortedRows.length;
   const totalPages = Math.max(1, Math.ceil(totalRows / PAGE_SIZE));
@@ -143,6 +170,7 @@ export default async function ReportesPage({
     worker: workerId,
     sort: sortField,
     dir: sortDir,
+    missingOnly: missingOnly ? "1" : undefined,
   };
 
   function sortHref(field: SortField): string {
@@ -150,6 +178,7 @@ export default async function ReportesPage({
     usp.set("from", from);
     usp.set("to", to);
     if (workerId) usp.set("worker", workerId);
+    if (missingOnly) usp.set("missingOnly", "1");
     const nextDir = sortField === field && sortDir === "asc" ? "desc" : "asc";
     usp.set("sort", field);
     usp.set("dir", nextDir);
@@ -214,6 +243,17 @@ export default async function ReportesPage({
           />
         </div>
 
+        <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
+          <input
+            type="checkbox"
+            name="missingOnly"
+            value="1"
+            defaultChecked={missingOnly}
+            className="h-4 w-4 rounded border-neutral-300 text-brand focus:ring-brand"
+          />
+          Solo faltantes de salida
+        </label>
+
         <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           <button
             type="submit"
@@ -246,7 +286,9 @@ export default async function ReportesPage({
 
         {totalRows === 0 ? (
           <p className="text-sm text-neutral-500">
-            No hay registros de asistencia en la fecha seleccionada.
+            {missingOnly
+              ? "No hay marcaciones de entrada sin salida en el rango seleccionado."
+              : "No hay registros de asistencia en la fecha seleccionada."}
           </p>
         ) : (
           <>
@@ -275,7 +317,8 @@ export default async function ReportesPage({
                     </th>
                     <th className="px-3 py-2">Horas Extras Diurnas</th>
                     <th className="px-3 py-2">Horas Nocturnas</th>
-                    <th className="rounded-r-lg px-3 py-2">Horas Festivas</th>
+                    <th className="px-3 py-2">Horas Festivas</th>
+                    <th className="rounded-r-lg">Cerrar Asistencia</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-100">
@@ -309,9 +352,12 @@ export default async function ReportesPage({
                             {formatReportTime(row.salidaAt)}
                           </span>
                         ) : (
-                          <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-700">
-                            Sin Marcación
-                          </span>
+                          <div className="flex flex-col items-start gap-1.5">
+                            <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-700">
+                              Pendiente
+                            </span>
+
+                          </div>
                         )}
                       </td>
                       <td className="px-3 py-2 text-neutral-900">
@@ -325,6 +371,17 @@ export default async function ReportesPage({
                       </td>
                       <td className="px-3 py-2 text-neutral-900">
                         {row.holidayHours?.toFixed(2) ?? "-"}
+                      </td>
+                      <td className="px-3 py-2 text-neutral-900">
+                      <CloseAttendanceButton
+                              entradaId={row.key}
+                              workerName={row.workerName}
+                              date={row.date}
+                              defaultExitTime={formatHourMinute(
+                                resolveForDate(new Date(row.entradaAt), row.workerId, row.projectId)
+                                  .shiftEnd
+                              )}
+                            />
                       </td>
                     </tr>
                   ))}

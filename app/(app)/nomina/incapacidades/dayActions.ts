@@ -131,6 +131,7 @@ export async function upsertDayIncapacidad(input: {
   revalidatePath("/nomina");
   revalidatePath("/nomina/incapacidades");
   revalidatePath("/nomina/corrections");
+  revalidatePath("/hse");
   return {
     success: true,
     id: recordId ?? undefined,
@@ -171,5 +172,6 @@ export async function removeDayIncapacidad(
   revalidatePath("/nomina");
   revalidatePath("/nomina/incapacidades");
   revalidatePath("/nomina/corrections");
+  revalidatePath("/hse");
   return { success: true };
 }

@@ -12,6 +12,7 @@ import {
   faSliders,
   faUsersGear,
   faChevronDown,
+  faBriefcaseMedical,
 } from "@fortawesome/free-solid-svg-icons";
 import type { UserRole } from "@/lib/types";
 import { toBogotaWallClock } from "@/lib/timezone";
@@ -48,6 +49,7 @@ export function NavLinks({
           { href: "/trabajadores", label: "Trabajadores", icon: faUsers },
           { href: "/proyectos", label: "Proyectos", icon: faDiagramProject },
           { href: "/nomina", label: "Nominas", icon: faGauge },
+          { href: "/hse", label: "HSE", icon: faBriefcaseMedical },
         ]
       : []),
   ];

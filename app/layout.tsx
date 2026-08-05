@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { APP_NAME, COMPANY_LOGO } from "@/lib/config";
+import { APP_NAME, DEFAULT_LOGO } from "@/lib/config";
 import "@/lib/fontawesome";
 import "./globals.css";
 
@@ -16,8 +16,8 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: APP_NAME,
-  description: "Registro de entrada y salida de trabajadores por proyecto.",
-  icons: { icon: COMPANY_LOGO },
+  description: "Control de tiempos, seguimiento en vivo y reportes para tu equipo.",
+  icons: { icon: DEFAULT_LOGO },
 };
 
 export default function RootLayout({

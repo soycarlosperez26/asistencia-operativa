@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import Link from "next/link";
 import { signIn, type LoginState } from "./actions";
 import { Logo } from "@/components/Logo";
 
@@ -74,6 +75,13 @@ export default function LoginPage() {
             {pending ? "Ingresando..." : "Iniciar Sesión"}
           </button>
         </form>
+
+        <p className="mt-4 text-center text-sm text-neutral-500">
+          ¿Tu negocio no tiene cuenta todavía?{" "}
+          <Link href="/registro" className="font-medium text-brand-dark hover:underline">
+            Regístralo
+          </Link>
+        </p>
       </div>
     </main>
   );

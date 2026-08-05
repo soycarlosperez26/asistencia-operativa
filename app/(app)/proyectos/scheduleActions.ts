@@ -40,7 +40,8 @@ export async function upsertProjectSchedule(
   _prevState: ActionState,
   formData: FormData
 ): Promise<ActionState> {
-  if (!(await requireAdmin())) {
+  const profile = await requireAdmin();
+  if (!profile) {
     return { error: "No tienes permisos para editar el horario de proyectos." };
   }
 
@@ -71,6 +72,7 @@ export async function upsertProjectSchedule(
   const { error } = await supabase.from("project_schedules").upsert(
     {
       project_id: projectId,
+      org_id: profile.org_id,
       weekday_start: weekdayStart,
       weekday_end: weekdayEnd,
       weekday_lunch_start: weekdayLunchStart,

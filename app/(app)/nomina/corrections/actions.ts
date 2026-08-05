@@ -79,6 +79,7 @@ export async function upsertPayrollCorrection(
       exclude_from_compensation: input.excludeFromCompensation,
       note: input.note.trim() || null,
       created_by: profile.id,
+      org_id: profile.org_id,
       updated_at: new Date().toISOString(),
     },
     { onConflict: "worker_id,correction_date" }

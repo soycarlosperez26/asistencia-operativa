@@ -47,7 +47,8 @@ export async function saveShiftSchedules(
   _prevState: ActionState,
   formData: FormData
 ): Promise<ActionState> {
-  if (!(await requireAdmin())) {
+  const profile = await requireAdmin();
+  if (!profile) {
     return { error: "No tienes permisos para editar los horarios por categoría." };
   }
 
@@ -84,6 +85,7 @@ export async function saveShiftSchedules(
 
     rows.push({
       year,
+      org_id: profile.org_id,
       category,
       effective_from: effectiveFrom,
       weekday_start: weekdayStart,
@@ -99,7 +101,7 @@ export async function saveShiftSchedules(
   const supabase = await createClient();
   const { error } = await supabase
     .from("shift_schedules")
-    .upsert(rows, { onConflict: "year,category" });
+    .upsert(rows, { onConflict: "org_id,year,category" });
 
   if (error) {
     console.error("saveShiftSchedules upsert error:", error);

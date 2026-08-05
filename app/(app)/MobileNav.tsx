@@ -1,19 +1,23 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faBars, faXmark, faCircleUser } from "@fortawesome/free-solid-svg-icons";
+import { faBars, faXmark, faCircleUser, faGear } from "@fortawesome/free-solid-svg-icons";
 import { Logo } from "@/components/Logo";
-import { COMPANY_NAME } from "@/lib/config";
-import type { Profile } from "@/lib/types";
+import type { Organization, Profile } from "@/lib/types";
 import { NavLinks } from "./NavLinks";
 import { SignOutButton } from "./SignOutButton";
 
 export function MobileNav({
   profile,
+  organization,
+  orgIconUrl,
   parameterYears = [],
 }: {
   profile: Profile;
+  organization: Organization;
+  orgIconUrl: string | null;
   parameterYears?: number[];
 }) {
   const [open, setOpen] = useState(false);
@@ -45,9 +49,9 @@ export function MobileNav({
           <div className="absolute inset-y-0 left-0 flex w-72 max-w-[85%] flex-col bg-white p-5 shadow-xl">
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
-                <Logo className="h-8 w-8 shrink-0 object-contain" />
+                <Logo src={orgIconUrl} alt={organization.name} className="h-8 w-8 shrink-0 object-contain" />
                 <span className="truncate text-sm font-semibold text-neutral-800">
-                  {COMPANY_NAME}
+                  {organization.name}
                 </span>
               </div>
               <button
@@ -82,6 +86,25 @@ export function MobileNav({
                 </p>
               </div>
             </div>
+            {profile.role === "admin" && (
+              <Link
+                href="/ajustes"
+                onClick={() => setOpen(false)}
+                className="mt-3 flex items-center gap-2 rounded-lg border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 hover:bg-neutral-100"
+              >
+                <FontAwesomeIcon icon={faGear} className="h-3.5 w-3.5" />
+                Ajustes del negocio
+              </Link>
+            )}
+            {profile.is_platform_admin && (
+              <Link
+                href="/plataforma"
+                onClick={() => setOpen(false)}
+                className="mt-2 block rounded-lg border border-dashed border-neutral-300 px-3 py-2 text-center text-xs font-medium text-neutral-500"
+              >
+                Panel de plataforma
+              </Link>
+            )}
             <div className="mt-3">
               <SignOutButton />
             </div>

@@ -79,7 +79,8 @@ export async function saveLegalParameters(
   _prevState: ActionState,
   formData: FormData
 ): Promise<ActionState> {
-  if (!(await requireAdmin())) {
+  const profile = await requireAdmin();
+  if (!profile) {
     return { error: "No tienes permisos para editar los parámetros legales." };
   }
 
@@ -115,12 +116,13 @@ export async function saveLegalParameters(
     .upsert(
       {
         year,
+        org_id: profile.org_id,
         ...fields,
         ...timeFields,
         grace_minutes: graceMinutes,
         updated_at: new Date().toISOString(),
       },
-      { onConflict: "year" }
+      { onConflict: "org_id,year" }
     );
 
   if (error) {

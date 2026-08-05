@@ -102,6 +102,7 @@ export async function closeAttendanceManually(
     gps_lng: null,
     gps_accuracy: null,
     observations: "Salida marcada manualmente desde Reportes.",
+    org_id: profile.org_id,
   });
 
   if (insertError) {

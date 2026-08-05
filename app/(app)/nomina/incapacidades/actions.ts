@@ -79,6 +79,7 @@ export async function createIncapacidad(
     file_path: filePath,
     file_name: fileName,
     created_by: profile.id,
+    org_id: profile.org_id,
   });
 
   if (error) {

@@ -20,7 +20,7 @@ export default async function AsistenciaPage({
 
   const { data: projectsData } = await supabase
     .from("projects")
-    .select("id, name, active, created_at")
+    .select("id, name, active, created_at, org_id")
     .eq("active", true)
     .order("name");
   const projects: Project[] = projectsData ?? [];

@@ -7,7 +7,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faFilePdf, faPen, faFileMedical, faEye } from "@fortawesome/free-solid-svg-icons";
 import type { WorkerPayrollRow } from "@/lib/payroll";
 import { generatePayslipPdf } from "@/lib/payslipPdf";
-import { COMPANY_NAME } from "@/lib/config";
+import { APP_NAME } from "@/lib/config";
 import { CorrectionTimeModal } from "./corrections/CorrectionTimeModal";
 import { IncapacidadModal } from "./incapacidades/IncapacidadModal";
 import { PayrollPreviewModal } from "./PayrollPreviewModal";
@@ -78,7 +78,7 @@ function PayslipButton({
   async function handleClick() {
     setGenerating(true);
     try {
-      await generatePayslipPdf(row, { from, to, companyName: COMPANY_NAME });
+      await generatePayslipPdf(row, { from, to, companyName: APP_NAME });
     } finally {
       setGenerating(false);
     }

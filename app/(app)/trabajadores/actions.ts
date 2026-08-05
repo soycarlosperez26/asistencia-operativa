@@ -115,6 +115,7 @@ export async function createWorker(
     phone,
     job_title: jobTitle,
     project_id: projectId,
+    org_id: profile.org_id,
   });
 
   if (error) {

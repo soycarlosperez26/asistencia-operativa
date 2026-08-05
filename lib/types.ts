@@ -1,5 +1,6 @@
 export type UserRole = "admin" | "supervisor";
 export type AttendanceType = "entrada" | "salida";
+export type OrganizationStatus = "pending" | "approved" | "rejected";
 export type BloodType = "O+" | "O-" | "A+" | "A-" | "B+" | "B-" | "AB+" | "AB-";
 export type WorkerShiftCategory =
   | "administrativo"
@@ -9,11 +10,30 @@ export type WorkerShiftCategory =
 /** Cargo del trabajador — determina si se le pide un proyecto asignado (ver Trabajadores). */
 export type WorkerCargo = "operario" | "administrativo";
 
+/**
+ * Un negocio registrado en LaborTime. Todo lo operativo (proyectos,
+ * trabajadores, asistencia, etc.) pertenece a una organización — ver
+ * migración 0016 y docs/LABORTIME-DEMO-MVP.md.
+ */
+export interface Organization {
+  id: string;
+  name: string;
+  /** Ruta dentro del bucket de Storage "org-icons" — null = logo genérico. */
+  icon_path: string | null;
+  status: OrganizationStatus;
+  owner_id: string | null;
+  created_at: string;
+  approved_at: string | null;
+  approved_by: string | null;
+}
+
 export interface Project {
   id: string;
   name: string;
   active: boolean;
   created_at: string;
+  /** No todas las queries lo seleccionan — opcional a propósito, ver lib/types.ts. */
+  org_id?: string;
 }
 
 export interface Profile {
@@ -21,6 +41,15 @@ export interface Profile {
   full_name: string;
   role: UserRole;
   created_at: string;
+  /**
+   * `org_id`/`is_platform_admin` son opcionales a nivel de tipo porque no
+   * todas las queries de `profiles` los seleccionan (ej. /usuarios solo pide
+   * id/full_name/role/created_at) — el aislamiento real por negocio lo hace
+   * RLS en Postgres, no este tipo. `getCurrentProfile()` sí los trae siempre.
+   */
+  org_id?: string;
+  /** Puede entrar a /plataforma y aprobar/rechazar negocios nuevos. */
+  is_platform_admin?: boolean;
 }
 
 export interface Worker {
@@ -46,6 +75,7 @@ export interface Worker {
   shift_category: WorkerShiftCategory | null;
   /** Proyecto asignado — obligatorio si `job_title` es "operario", null si es "administrativo". */
   project_id: string | null;
+  org_id?: string;
 }
 
 export interface AttendanceRecord {
@@ -59,6 +89,7 @@ export interface AttendanceRecord {
   gps_lng: number | null;
   gps_accuracy: number | null;
   observations: string | null;
+  org_id?: string;
 }
 
 export interface AttendanceRecordWithRelations extends AttendanceRecord {

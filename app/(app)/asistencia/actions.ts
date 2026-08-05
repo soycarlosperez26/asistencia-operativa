@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { getCurrentProfile } from "@/lib/supabase/profile";
 import { MIN_MINUTES_BEFORE_CHECKOUT, minutesSince, nextAttendanceType } from "@/lib/attendance";
 import type { AttendanceRecordWithRelations, AttendanceType } from "@/lib/types";
 
@@ -59,14 +60,12 @@ export async function registerAttendance(
   input: RegisterAttendanceInput
 ): Promise<RegisterAttendanceResult> {
   const supabase = await createClient();
+  const profile = await getCurrentProfile();
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
+  if (!profile) {
     return { error: "Sesión expirada. Vuelve a iniciar sesión." };
   }
+  const user = { id: profile.id };
 
   const qrToken = input.qrToken.trim();
   if (!qrToken) {
@@ -118,6 +117,7 @@ export async function registerAttendance(
       gps_lng: input.gps?.lng ?? null,
       gps_accuracy: input.gps?.accuracy ?? null,
       observations: input.observations?.trim() || null,
+      org_id: profile.org_id,
     })
     .select(
       "id, worker_id, project_id, supervisor_id, type, recorded_at, gps_lat, gps_lng, gps_accuracy, observations, worker:workers(id, full_name, document_id), project:projects(id, name), supervisor:profiles(id, full_name)"

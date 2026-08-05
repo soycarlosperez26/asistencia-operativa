@@ -21,7 +21,8 @@ export async function createProject(
   _prevState: ActionState,
   formData: FormData
 ): Promise<ActionState> {
-  if (!(await requireAdmin())) {
+  const profile = await requireAdmin();
+  if (!profile) {
     return { error: "No tienes permisos para crear proyectos." };
   }
 
@@ -32,7 +33,7 @@ export async function createProject(
   }
 
   const supabase = await createClient();
-  const { error } = await supabase.from("projects").insert({ name });
+  const { error } = await supabase.from("projects").insert({ name, org_id: profile.org_id });
 
   if (error) {
     return { error: "No se pudo crear el proyecto." };

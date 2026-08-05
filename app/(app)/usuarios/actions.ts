@@ -22,7 +22,8 @@ export async function createUser(
   _prevState: ActionState,
   formData: FormData
 ): Promise<ActionState> {
-  if (!(await requireAdmin())) {
+  const requester = await requireAdmin();
+  if (!requester) {
     return { error: "No tienes permisos para crear usuarios." };
   }
 
@@ -56,6 +57,7 @@ export async function createUser(
     id: created.user.id,
     full_name: fullName,
     role,
+    org_id: requester.org_id,
   });
 
   if (profileError) {
